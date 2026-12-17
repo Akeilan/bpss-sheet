@@ -2,7 +2,7 @@
 import os
 import shutil
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 APP_NAME = "Spreadsheet"
 APP_ID = "org.bpss.Sheet"
 
