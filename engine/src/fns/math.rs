@@ -279,14 +279,32 @@ pub fn round_half_away(x: f64, n: f64) -> f64 {
     if x < 0.0 { -q } else { q }
 }
 
+/// ROUNDUP/ROUNDDOWN/TRUNC: away from or toward zero at n decimals, worked on the number's
+/// 15 significant digits (so binary noise such as 0.1*3 = 0.30000000000000004 is gone) in
+/// decimal, exact for any count of digits.
 pub fn round_dir(x: f64, n: f64, up: bool) -> f64 {
-    let n = n.trunc() as i32;
-    let p = 10f64.powi(n);
-    let y = x.abs() * p;
-    // remove binary noise first (0.1*3 = 0.30000000000000004)
-    let y15: f64 = format!("{:.12e}", y).parse().unwrap_or(y);
-    let r = if up { y15.ceil() } else { y15.floor() };
-    let v = r / p;
+    if x == 0.0 || !x.is_finite() || n.is_nan() {
+        return x;
+    }
+    let n = n.trunc().clamp(-400.0, 400.0) as i64;
+    let s = format!("{:.14e}", x.abs());
+    let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
+    let e: i64 = exp.parse().unwrap_or(0);
+    let digits: Vec<u8> = mant.bytes().filter(|b| b.is_ascii_digit()).map(|b| b - b'0').collect();
+    // digit i stands for 10^(e - i); those down to 10^-n stay
+    let keep = e + n + 1;
+    let v = if keep >= digits.len() as i64 {
+        s.parse::<f64>().unwrap_or(x.abs())
+    } else if keep <= 0 {
+        if up && digits.iter().any(|d| *d != 0) { format!("1e{}", -n).parse().unwrap_or(0.0) } else { 0.0 }
+    } else {
+        let k = keep as usize;
+        let mut int: u64 = digits[..k].iter().fold(0, |a, d| a * 10 + *d as u64);
+        if up && digits[k..].iter().any(|d| *d != 0) {
+            int += 1;
+        }
+        format!("{}e{}", int, e - keep + 1).parse().unwrap_or(0.0)
+    };
     if x < 0.0 { -v } else { v }
 }
 

@@ -66,3 +66,31 @@ fn typed_times_versions_and_date_times() {
     assert_eq!(p("1.2.2026", false).map(|x| x.0), Some(46054.0));
     crate::locale::set(crate::locale::Locale::default());
 }
+
+#[test]
+fn round_dir_past_thirteen_digits() {
+    use crate::fns::math::round_dir as rd;
+    // 15 significant digits, as the original keeps them
+    assert_eq!(rd(12345678901234.5, 0.0, false), 12345678901234.0);
+    assert_eq!(rd(12345678901234.5, 0.0, true), 12345678901235.0);
+    assert_eq!(rd(-12345678901234.5, 0.0, true), -12345678901235.0);
+    assert_eq!(rd(-12345678901234.5, 0.0, false), -12345678901234.0);
+    assert_eq!(rd(123456789012345.0, -1.0, false), 123456789012340.0);
+    assert_eq!(rd(1.23456789012345, 14.0, false), 1.23456789012345);
+    assert_eq!(rd(1.23456789012345, 13.0, false), 1.2345678901234);
+    assert_eq!(rd(1.23456789012345, 13.0, true), 1.2345678901235);
+    assert_eq!(rd(1234567890123.45, 1.0, false), 1234567890123.4);
+    assert_eq!(rd(1234567890123.41, 1.0, true), 1234567890123.5);
+    assert_eq!(rd(0.1 * 3.0, 1.0, true), 0.3);
+    assert_eq!(rd(3.14159, 2.0, true), 3.15);
+    assert_eq!(rd(3.14159, 2.0, false), 3.14);
+    assert_eq!(rd(31415.92654, -2.0, true), 31500.0);
+    assert_eq!(rd(31415.92654, -2.0, false), 31400.0);
+    assert_eq!(rd(0.0004, 2.0, true), 0.01);
+    assert_eq!(rd(0.0004, 2.0, false), 0.0);
+    assert_eq!(rd(5.0, -1.0, true), 10.0);
+    assert_eq!(rd(1e300, -400.0, false), 0.0);
+    assert_eq!(rd(1.5, 400.0, true), 1.5);
+    assert_eq!(rd(-8.9, 0.0, false), -8.0);
+    assert_eq!(rd(9.99999999999999e14, 0.0, true), 999999999999999.0);
+}
