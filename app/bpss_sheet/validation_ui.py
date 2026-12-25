@@ -174,6 +174,17 @@ class ValidationDialog(Gtk.Dialog):
         """A stored bound as it is typed: a date or time as one, a number in the region's
         form. The file keeps "2.5"; where the decimal mark is a comma the box shows "2,5", so
         OK without a change doesn't read "2.5" in the region and store 25 (SR-12)."""
+        if f and kind == "list":
+            # SR-37: the file keeps a typed list quoted ("Red,Green") and a source range or
+            # formula without its "=" ($A$1:$A$3). Shown as typed: the items, or the formula
+            # with its "=", so OK without a change doesn't turn the range into the text item
+            # "$A$1:$A$3".
+            t = f.strip()
+            if len(t) >= 2 and t.startswith('"') and t.endswith('"'):
+                return t[1:-1].replace('""', '"')
+            return t if t.startswith("=") else "=" + t
+        if f and kind == "custom":
+            return f if f.startswith("=") else "=" + f
         if not f or kind not in ("date", "time", "whole", "decimal", "textLength"):
             return f or ""
         try:

@@ -378,6 +378,47 @@ r2 = b2.dv_at(S, 1, 0)
 check("the rules survive saving", r2 is not None and r2["prompt_title"] == "Quantity" and r2["f2"] == "20", r2)
 check("and the list too", b2.dv_list(S, 3, 2) == ["Red", "Green", "Blue"])
 
+# ---- SR-37: a list from a range (and a typed list, and a custom formula) survives OK unchanged
+for r, t in enumerate(["Oak", "Ash", "Elm"]):
+    b.set_input(S, 40 + r, 20, t)
+b.dv_set(S, [(40, 21, 45, 21)], {"kind": "list", "f1": "=$U$41:$U$43", "allow_blank": True, "dropdown": True,
+                                 "show_error": True, "style": "stop"})
+check("SR-37: a list from a range", b.dv_list(S, 40, 21) == ["Oak", "Ash", "Elm"], b.dv_list(S, 40, 21))
+for (r, c) in [(40, 21)]:
+    rule, _m, _same = b.dv_for_selection(S, (r, c), [(r, c, r, c)])
+    d = ValidationDialog(win, rule)
+    shown = d.f1.get_text()
+    b.dv_set(S, [(40, 21, 45, 21)], d.spec())
+    d.destroy()
+check("SR-37: the dialog shows the source as =$U$41:$U$43", shown == "=$U$41:$U$43", shown)
+check("SR-37: OK without a change keeps the range (not the text item)", b.dv_list(S, 41, 21) == ["Oak", "Ash", "Elm"],
+      (b.dv_list(S, 41, 21), b.dv_at(S, 41, 21)))
+b.dv_set(S, [(40, 22, 45, 22)], {"kind": "list", "f1": 'Red,"Big" Blue', "allow_blank": True, "dropdown": True,
+                                 "show_error": True, "style": "stop"})
+rule, _m, _same = b.dv_for_selection(S, (40, 22), [(40, 22, 40, 22)])
+d = ValidationDialog(win, rule)
+shown = d.f1.get_text()
+b.dv_set(S, [(40, 22, 45, 22)], d.spec())
+d.destroy()
+check("SR-37: a typed list shows as typed", shown == 'Red,"Big" Blue', shown)
+check("SR-37: and OK keeps its items", b.dv_list(S, 40, 22) == ["Red", '"Big" Blue'], b.dv_list(S, 40, 22))
+b.dv_set(S, [(40, 23, 45, 23)], {"kind": "custom", "f1": "=LEN(X41)<4", "allow_blank": True, "show_error": True, "style": "stop"})
+rule, _m, _same = b.dv_for_selection(S, (40, 23), [(40, 23, 40, 23)])
+d = ValidationDialog(win, rule)
+shown = d.f1.get_text()
+b.dv_set(S, [(40, 23, 45, 23)], d.spec())
+d.destroy()
+check("SR-37: a custom formula shows with its =", shown == "=LEN(X41)<4", shown)
+check("SR-37: and still checks after OK", b.dv_check(S, 40, 23, "abc") is None and b.dv_check(S, 40, 23, "abcd") is not None)
+p37 = os.path.join(tempfile.mkdtemp(), "sr37.xlsx")
+b.save(p37)
+import re  # noqa: E402
+import zipfile  # noqa: E402
+z37 = zipfile.ZipFile(p37)
+x = "".join(z37.read(n).decode() for n in z37.namelist() if n.startswith("xl/worksheets/sheet"))
+check("SR-37: the file keeps <formula1>$U$41:$U$43</formula1>", "<formula1>$U$41:$U$43</formula1>" in x,
+      re.findall(r"<formula1>[^<]*</formula1>", x))
+
 print("ERRORS IN CALLBACKS: %d" % len(ERRORS))
 for e in ERRORS[:5]:
     print(e)
