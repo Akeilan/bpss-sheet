@@ -18,6 +18,10 @@
 #   - the Wayland pass (the suite's tests/wl.sh, on the installed package).
 set -u
 R="$(cd "$(dirname "$0")/.." && pwd)"
+# Nothing in a release run can print: fake lp/lpr/lpstat first in PATH, CUPS pointed at a socket
+# that does not exist, no PRINTER/LPDEST; every runner below inherits it.
+. "$R/tests/noprint.sh"
+trap 'rm -rf ${BPSS_NOPRINT_OWN:-}' EXIT
 XD=${XD:-98}
 OUT="${OUT:-$(dirname "$R")/build}"
 V=$(sed -n 's/^Version: //p' "$R/packaging/DEBIAN/control")
@@ -31,7 +35,7 @@ fi
 echo "== engine (Rust): built fresh, so the package cannot ship an older one"
 bash "$R/engine/build.sh" 2>&1 | grep -E "test result|^error|engine:" | tail -3
 FS="$(mktemp -d)"
-trap 'rm -rf "$FS"' EXIT
+trap 'rm -rf "$FS" ${BPSS_NOPRINT_OWN:-}' EXIT
 bash "$R/engine/sync_app.sh" "$FS" >/dev/null || exit 1
 echo "== audits and the walk (source)"
 FS="$FS" bash "$R/tests/run_all.sh" 2>&1 | grep -vE 'dbind|^$'

@@ -5,15 +5,19 @@
 # (engine/sync_app.sh; FS=<folder> to reuse one). --installed: against the installed package.
 # Each script runs with a throwaway HOME and XDG folders, in the US region unless REGION is
 # set (the audits are written for it; tests/region_run.sh covers a decimal-comma region).
-# DISPLAY must be set (Xvfb).
+# DISPLAY must be set (Xvfb). Nothing can print: tests/noprint.sh puts fake lp/lpr/lpstat first in
+# PATH, points CUPS at a socket that does not exist and gives GTK only its Print to File backend.
 HERE="$(cd "$(dirname "$0")" && pwd)"
+. "$HERE/noprint.sh"
+CLEAN="${BPSS_NOPRINT_OWN:-}"
+trap 'rm -rf $CLEAN' EXIT
 PP=app
 if [ "$1" = "--installed" ]; then
   PP=/usr/lib/bpss-sheet; shift
   cd "$HERE/.."
 else
   if [ -z "${FS:-}" ]; then
-    FS="$(mktemp -d)"; trap 'rm -rf "$FS"' EXIT
+    FS="$(mktemp -d)"; CLEAN="$CLEAN $FS"
     "$HERE/../engine/sync_app.sh" "$FS" >/dev/null || exit 1
   fi
   cd "$FS"
@@ -22,6 +26,7 @@ REGION="${REGION:-en_US.UTF-8}"
 FAIL=0
 for t in ${@:-tests/*_audit.py tests/command_walk.py}; do
   H="$(mktemp -d)"
+  noprint_gtk "$H/.config"
   out=$(HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_DATA_HOME="$H/.local/share" XDG_CACHE_HOME="$H/.cache" \
         LANG="$REGION" LC_ALL="$REGION" BPSS_SHEET_REGION="$REGION" \
         BPSS_TEST_SCRIPT=$t PYTHONPATH=$PP timeout 900 python3 -m bpss_sheet 2>&1)
