@@ -16,7 +16,7 @@ from gi.repository import GLib, Gtk, Pango
 
 from . import APP_NAME
 from .core import MAX_COLS, MAX_ROWS, Book, a1
-from . import text_ui
+from . import regional, text_ui
 
 PREFIX = "_bpss_query_"
 STYLE = "TableStyleMedium2"
@@ -24,6 +24,8 @@ ENCODINGS = [("65001: Unicode (UTF-8)", "utf-8-sig"), ("1252: Western European (
              ("28591: Western European (ISO)", "latin-1"), ("1200: Unicode", "utf-16"), ("20127: US-ASCII", "ascii")]
 DELIMS = [("Comma", ","), ("Semicolon", ";"), ("Tab", "\t"), ("Space", " "), ("Colon", ":"), ("Equals Sign", "="),
           ("Pipe", "|")]
+# SR-72: how the file writes its numbers (the region's by default)
+DECIMALS = [("Comma (1.234,5)", ","), ("Point (1,234.5)", ".")]
 DETECT = [("Based on first 200 rows", "200"), ("Based on entire dataset", "all"), ("Do not detect data types", "none")]
 
 
@@ -95,12 +97,14 @@ def unique_query_name(book, base):
 
 
 # ------------------------------------------------------------------ reading the sources
-def _num(v):
-    """v as a number input, or None."""
+def _num(v, dec=".", thou=","):
+    """v as a number input (written with a dot), or None. dec and thou: the separators the
+    source writes numbers with; a text file's are its own (SR-72), the program's own form
+    is the default."""
     t = v.strip()
     if not t:
         return None
-    c = text_ui.convert(t, "general")
+    c = text_ui.convert(t, "general", dec, thou)
     body = c.lstrip("+-") if c else ""
     if c and body.replace(".", "", 1).isdigit():
         return c
@@ -116,11 +120,11 @@ def _num(v):
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2})?)?$")
 
 
-def _kind(values):
+def _kind(values, dec=".", thou=","):
     vals = [v for v in values if v.strip() != ""]
     if not vals:
         return "text"
-    if all(_num(v) is not None for v in vals):
+    if all(_num(v, dec, thou) is not None for v in vals):
         return "number"
     if all(_DATE.match(v.strip()) for v in vals):
         return "date"
@@ -152,10 +156,24 @@ class Result:
         self.formats = formats or {}
 
 
+def text_separators(q):
+    """(decimal, thousands) a text source writes its numbers with: the query's, else the
+    region's (SR-72: a Dutch "1,5" was read with "." and "," and became 15)."""
+    reg = regional.current()
+    dec = q.get("decimal") or reg.get("decimal", ".")
+    thou = q.get("thousands")
+    if thou is None:
+        thou = reg.get("group", ",") if dec == reg.get("decimal", ".") else ("." if dec == "," else ",")
+    if thou == dec:
+        thou = ""
+    return dec, thou
+
+
 def read_csv(q):
     path = q["path"]
     lines = text_ui.read_lines(path, q.get("encoding", "utf-8-sig"))
     delim = q.get("delimiter", ",")
+    dec, thou = text_separators(q)
     rows = [text_ui.split_delimited(ln, delim, False, '"') for ln in lines if ln != ""]
     if not rows:
         return Result(["Column1"], [], ["text"])
@@ -168,12 +186,12 @@ def read_csv(q):
         if detect == "none":
             return ["text"] * n
         sample = data if detect == "all" else data[:200]
-        return [_kind([r[j] for r in sample]) for j in range(n)]
+        return [_kind([r[j] for r in sample], dec, thou) for j in range(n)]
 
     promote = q.get("headers")
     if promote is None:
         # as query editors do: a first row of text over typed data becomes the headers
-        first_text = all(_kind([v]) == "text" and v.strip() for v in rows[0])
+        first_text = all(_kind([v], dec, thou) == "text" and v.strip() for v in rows[0])
         promote = first_text and len(rows) > 1 and (any(k != "text" for k in kinds_of(body)) or detect == "none"
                                                      or all(v.strip() for v in rows[0]))
     if promote:
@@ -185,22 +203,22 @@ def read_csv(q):
     for r in data[:MAX_ROWS - 1]:
         row = []
         for j, v in enumerate(r):
-            row.append(_cell(v, kinds[j]))
+            row.append(_cell(v, kinds[j], dec, thou))
         out.append(row)
     fmts = {j: "yyyy-mm-dd" for j, k in enumerate(kinds) if k == "date"}
     return Result(headers, out, kinds, fmts)
 
 
-def _cell(v, kind):
+def _cell(v, kind, dec=".", thou=","):
     t = v.strip()
     if t == "":
         return ""
     if kind == "number":
-        return _num(t) or t
+        return _num(t, dec, thou) or t
     if kind in ("date", "bool"):
         return t.upper() if kind == "bool" else t
     # text: kept as text even when it looks like a number or formula
-    if _num(t) is not None or t.startswith(("=", "+", "-", "@")) or _DATE.match(t):
+    if _num(t, dec, thou) is not None or _num(t) is not None or t.startswith(("=", "+", "-", "@")) or _DATE.match(t):
         return "'" + v
     return v
 
@@ -313,7 +331,8 @@ def read_folder(q):
             lines = text_ui.read_lines(p, q.get("encoding", "utf-8-sig"))
             delim = q.get("delimiter") or ("\t" if e == ".tsv" else (text_ui.guess_delims(lines[:50]) or ","))
             res = read_csv({"path": p, "delimiter": delim, "encoding": q.get("encoding", "utf-8-sig"),
-                            "detect": q.get("detect", "200"), "headers": q.get("headers")})
+                            "detect": q.get("detect", "200"), "headers": q.get("headers"),
+                            "decimal": q.get("decimal"), "thousands": q.get("thousands")})
         else:
             src = Book.open(p)
             first = src.sheet_info(0)["name"]
@@ -638,12 +657,18 @@ class CsvDialog(Gtk.Dialog):
         super().__init__(title=os.path.basename(path), transient_for=win, modal=True)
         self.get_style_context().add_class("bpss-dialog")
         self.path = path
-        self.q = {"kind": "csv", "path": path, "encoding": "utf-8-sig", "delimiter": ",", "detect": "200"}
+        dec, thou = text_separators({})
+        self.q = {"kind": "csv", "path": path, "encoding": "utf-8-sig", "delimiter": ",", "detect": "200",
+                  "decimal": dec, "thousands": thou}
         lines = text_ui.read_lines(path, "utf-8-sig")
         if path.lower().endswith(".tsv"):
             self.q["delimiter"] = "\t"
         elif not path.lower().endswith(".csv"):
             self.q["delimiter"] = text_ui.guess_delims(lines[:50]) or ","
+        else:
+            # SR-72: the region's list separator unless the file is plainly split on another
+            from .window import csv_delimiter
+            self.q["delimiter"] = csv_delimiter("\n".join(lines[:50]) + "\n", path)
         area = self.get_content_area()
         area.set_border_width(12)
         area.set_spacing(8)
@@ -653,12 +678,13 @@ class CsvDialog(Gtk.Dialog):
         delims = DELIMS + ([("Custom: %r" % self.q["delimiter"], self.q["delimiter"])] if self.q["delimiter"] not in known else [])
         self.delim = self._combo(top, "Delimiter", delims, self.q["delimiter"])
         self.detect = self._combo(top, "Data Type Detection", DETECT, "200")
+        self.decimal = self._combo(top, "Decimal Separator", DECIMALS, dec)
         area.pack_start(top, False, False, 0)
         self.holder = Gtk.Box()
         area.pack_start(self.holder, True, True, 0)
         self.buttons = _LoadButtons(self, area)
         self.update()
-        for w in (self.enc, self.delim, self.detect):
+        for w in (self.enc, self.delim, self.detect, self.decimal):
             w.connect("changed", lambda *_: self.update())
         self.show_all()
 
@@ -677,6 +703,10 @@ class CsvDialog(Gtk.Dialog):
         self.q["encoding"] = self.enc.get_active_id()
         self.q["delimiter"] = self.delim.get_active_id()
         self.q["detect"] = self.detect.get_active_id()
+        d = self.decimal.get_active_id() or "."
+        if d != self.q.get("decimal"):
+            self.q["decimal"] = d
+            self.q["thousands"] = "." if d == "," else ","
         self.q.pop("headers", None)
         try:
             self.result = read_csv(self.q)

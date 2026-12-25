@@ -232,6 +232,41 @@ got = [b.value(ms, r, 1) for r in range(1, 5)]
 check("SR-35: the Data Model keeps -5, 2.5 and -0.125 as numbers", got[:3] == [-5.0, 2.5, -0.125], got)
 check("SR-35: and text that looks like a number stays text", got[3] == "-7" and not b.is_formula(ms, 4, 1), (got[3], b.input(ms, 4, 1)))
 
+# ---- SR-72: Get Data reads a text file's numbers with its own separators (the region's by default)
+gtmp = tempfile.mkdtemp()
+nlcsv = os.path.join(gtmp, "nl.csv")
+open(nlcsv, "wb").write("Item;Amount;Code\r\na;1,5;007\r\nb;1.234,5;x\r\nc;-0,25;y\r\n".encode("utf-8"))
+uscsv = os.path.join(gtmp, "us.csv")
+open(uscsv, "wb").write("Item,Amount\r\na,1.5\r\nb,\"1,234.5\"\r\n".encode("utf-8"))
+res = getdata_ui.read_csv({"path": nlcsv, "delimiter": ";", "decimal": ",", "thousands": "."})
+check("SR-72: 1,5 / 1.234,5 / -0,25 read with a decimal comma are 1.5, 1234.5, -0.25",
+      res.kinds[1] == "number" and [r[1] for r in res.rows] == ["1.5", "1234.5", "-0.25"], (res.kinds, res.rows))
+res = getdata_ui.read_csv({"path": uscsv, "delimiter": ",", "decimal": ".", "thousands": ","})
+check("SR-72: 1.5 / 1,234.5 read with a decimal point", res.kinds[1] == "number" and [r[1] for r in res.rows] == ["1.5", "1234.5"],
+      (res.kinds, res.rows))
+d = getdata_ui.CsvDialog(win, nlcsv)
+check("SR-72: the dialog starts from the region's decimal separator", d.decimal.get_active_id() == DEC, d.decimal.get_active_id())
+if DEC == ",":
+    check("SR-72: and, here, from the semicolon", d.q["delimiter"] == ";", d.q["delimiter"])
+d.delim.set_active_id(";")
+d.decimal.set_active_id(",")
+pump(0.05)
+check("SR-72: the preview with a decimal comma", [r[1] for r in d.result.rows] == ["1.5", "1234.5", "-0.25"], d.result.rows)
+q72 = dict(d.q)
+res72 = d.result
+d.decimal.set_active_id(".")
+pump(0.05)
+check("SR-72: choosing a decimal point reads 1,5 otherwise", [r[1] for r in d.result.rows] != ["1.5", "1234.5", "-0.25"], d.result.rows)
+d.destroy()
+getdata_ui._write(win, S, 120, 0, res72, "Load")
+check("SR-72: loaded as the numbers 1.5, 1234.5, -0.25", [b.value(S, 121 + i, 1) for i in range(3)] == [1.5, 1234.5, -0.25],
+      [b.value(S, 121 + i, 1) for i in range(3)])
+check("SR-72: the code 007 stays text", b.value(S, 121, 2) == "007", b.value(S, 121, 2))
+check("SR-72: the query keeps its separators for Refresh", q72.get("decimal") == "," and q72.get("thousands") == ".", q72)
+res = getdata_ui.read_csv({"path": nlcsv, "delimiter": ";"})
+if DEC == ",":
+    check("SR-72: an older query without separators reads with the region's", [r[1] for r in res.rows] == ["1.5", "1234.5", "-0.25"], res.rows)
+
 # ---- SR-39: CSV open picks the right separator; save writes full precision, safely
 from bpss_sheet import window as Wmod  # noqa: E402
 tmpd = tempfile.mkdtemp()
