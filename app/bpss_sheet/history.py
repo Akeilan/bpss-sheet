@@ -13,6 +13,8 @@ class HistoryBook:
         object.__setattr__(self, "on_switch", None)
         # the password to open (S6-30): kept with the workbook, so every window on it saves it
         object.__setattr__(self, "open_password", None)
+        # the sources the workbook's queries read when it was opened, until the user allows them (SR-61)
+        object.__setattr__(self, "file_sources", None)
 
     @property
     def current(self):
@@ -22,7 +24,7 @@ class HistoryBook:
         return getattr(self._book, name)
 
     def __setattr__(self, name, value):
-        if name in ("on_switch", "open_password"):
+        if name in ("on_switch", "open_password", "file_sources"):
             object.__setattr__(self, name, value)
         else:
             setattr(self._book, name, value)

@@ -515,8 +515,63 @@ def locate(book, table):
     return None
 
 
+# ------------------------------------------------------------------ sources a workbook came with
+_KIND_NAMES = {"csv": "Text/CSV", "workbook": "Workbook", "folder": "Folder", "json": "JSON", "xml": "XML",
+               "sqlite": "SQLite database", "pdf": "PDF", "odbc": "ODBC"}
+
+
+def source_text(q):
+    """What a query reads, as a line for the user; None for data inside the workbook."""
+    kind = q.get("kind")
+    if kind == "range":
+        return None
+    text = "%s: %s" % (_KIND_NAMES.get(kind, kind or "?"), q.get("path") or "")
+    item = q.get("item")
+    if item:
+        text += " (%s)" % (item if len(item) <= 80 else item[:77] + "...")
+    return text
+
+
+def external_sources(book):
+    out = set()
+    for q in queries(book):
+        t = source_text(q)
+        if t:
+            out.add(t)
+    return out
+
+
+def mark_file_sources(win):
+    """A workbook just opened: the sources its stored queries read are not run until the user
+    has seen them (SR-61). Queries made here afterwards read without asking."""
+    try:
+        win.book.file_sources = external_sources(win.book)
+    except Exception:
+        pass
+
+
+def allow_sources(win):
+    """True when the workbook's queries may read their sources: none came with the file, or
+    the user agreed to the list once."""
+    pending = getattr(win.book, "file_sources", None) or set()
+    pending = pending & external_sources(win.book)
+    if not pending:
+        return True
+    lines = sorted(pending)
+    shown = "\n".join("\u2022 " + t for t in lines[:12]) + ("\n\u2026 and %d more" % (len(lines) - 12) if len(lines) > 12 else "")
+    ok = win.dialogs.confirm("This workbook's queries read data from:\n\n%s\n\nRead these sources only if you trust "
+                             "where this workbook came from. Refresh now?" % shown, "Refresh Data")
+    if ok:
+        win.book.file_sources = set()
+    elif hasattr(win, "status"):
+        win.status.extra.set_text("Refresh cancelled.")
+    return ok
+
+
 def refresh(win, q):
     """Read the source again into the query's table. Returns an error text or None."""
+    if not allow_sources(win):
+        return None
     try:
         res = read(q, win.book)
     except Exception as e:
@@ -548,6 +603,8 @@ def refresh(win, q):
 
 
 def refresh_all(win):
+    if not allow_sources(win):
+        return []
     errors = []
     for q in queries(win.book):
         e = refresh(win, q)

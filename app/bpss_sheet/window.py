@@ -478,7 +478,8 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         return Book.open(conv)
 
     def _after_load(self):
-        from . import themes_ui
+        from . import themes_ui, getdata_ui
+        getdata_ui.mark_file_sources(self)
         themes_ui.sync(self)
         self.macro_bar.show_for(self.book)
         self.grid.set_book(self.book)

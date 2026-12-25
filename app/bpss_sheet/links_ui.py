@@ -390,6 +390,15 @@ class LinksUi:
                 self.win.dialogs.message("Cannot open the specified file.")
                 return False
             uri = GLib.filename_to_uri(p, None)
+        # a web page or an e-mail opens on a click; a file or any other kind of address could
+        # run something, so it is named first (SR-61), as the original warns for them
+        scheme = uri.split(":", 1)[0].lower()
+        if scheme not in ("http", "https", "mailto"):
+            shown = t if len(t) <= 300 else t[:297] + "..."
+            if not self.win.dialogs.confirm("Some files and addresses can harm your computer or your data. Open it only if "
+                                            "you trust where this workbook came from.\n\n%s\n\nOpen it?" % shown,
+                                            "Open Hyperlink"):
+                return False
         self.opened.append(uri)
         try:
             self.opener(uri)
