@@ -1178,6 +1178,49 @@ struct Sst {
 }
 
 impl Sst {
+    /// Start from the original table's items, each at its own index.
+    fn seed(&mut self, text: &str) {
+        let mut t = Tokenizer::new(text);
+        loop {
+            let pos = t.pos;
+            let (name, self_close) = match t.next_tok() {
+                Ok(Some(Tok::Start(name, _, sc))) if xml::local(name) == "si" => (name.to_string(), sc),
+                Ok(Some(_)) => continue,
+                _ => break,
+            };
+            let (plain, rich, raw) = if self_close {
+                (String::new(), None, "<si/>".to_string())
+            } else {
+                let inner_start = t.pos;
+                let Ok((plain, rich, end)) = read_string_item(&mut t, &name) else { break };
+                let inner = &text[inner_start..end];
+                let rich = if rich { Some(inner.to_string()) } else { None };
+                // a prefixed item (<x:si>) does not fit the unprefixed table written here: its text
+                let raw = if name.contains(':') { None } else { Some(text[pos..t.pos].to_string()) };
+                (plain, rich.filter(|_| raw.is_some()), raw.unwrap_or_default())
+            };
+            let i = self.items.len();
+            if raw.is_empty() {
+                self.add(&plain, None);
+                if self.items.len() == i {
+                    // the same text came earlier: a copy still holds this index
+                    let mut s = String::from("<si><t xml:space=\"preserve\">");
+                    esc_ooxml(&plain, &mut s);
+                    s.push_str("</t></si>");
+                    self.items.push(s);
+                }
+                self.count -= 1;
+                continue;
+            }
+            self.items.push(raw);
+            let key = match rich {
+                Some(r) => (r, true),
+                None => (plain, false),
+            };
+            self.index.entry(key).or_insert(i);
+        }
+    }
+
     fn add(&mut self, plain: &str, rich: Option<&str>) -> usize {
         self.count += 1;
         let key = match rich {
@@ -1277,6 +1320,14 @@ impl Book {
         let keep_macros = matches!(ext.to_ascii_lowercase().as_str(), "xlsm" | "xltm");
         let mut out: Vec<(String, Vec<u8>)> = Vec::new();
         let mut sst = Sst { items: vec![], index: HashMap::new(), count: 0 };
+        // A sheet kept as read (one this could not read, a macro or dialog sheet) points into
+        // the shared-string table by number: keep the original table's items at their places,
+        // so those numbers still find their strings; new strings go after them.
+        if self.sheets.iter().any(|sh| sh.raw_part.is_some() && sh.kind != "chart") {
+            if let Some(text) = self.file.sst_part.as_ref().and_then(|p| self.file.parts.iter().find(|(n, _)| n == p)).and_then(|(_, d)| xml::decode(d).ok()) {
+                sst.seed(&text);
+            }
+        }
         let wb_part = if self.file.wb_part.is_empty() { "xl/workbook.xml".to_string() } else { self.file.wb_part.clone() };
         let dir = match wb_part.rfind('/') {
             Some(i) => wb_part[..i].to_string(),
@@ -1519,7 +1570,7 @@ impl Book {
         let sst_part = self.file.sst_part.clone().unwrap_or_else(|| format!("{}/sharedStrings.xml", if dir.is_empty() { "xl" } else { &dir }));
         if !sst.items.is_empty() || self.file.sst_part.is_some() {
             let mut s = String::from(xml::DECL);
-            s.push_str(&format!("<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"{}\" uniqueCount=\"{}\">", sst.count, sst.items.len()));
+            s.push_str(&format!("<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" count=\"{}\" uniqueCount=\"{}\">", sst.count.max(sst.items.len()), sst.items.len()));
             for it in &sst.items {
                 s.push_str(it);
             }

@@ -78,3 +78,5 @@ pub mod py;
 mod tests_book;
 #[cfg(test)]
 mod tests_backlog2;
+#[cfg(test)]
+mod tests_review;
