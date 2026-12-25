@@ -1,14 +1,32 @@
 #!/bin/bash
-# Every Sheets UI audit and the command walk, from the copy at /tmp/fs (engine/sync_app.sh) or,
-# with --installed, against the installed package. Prints one line per script.
+# Every Sheets UI audit and the command walk. Prints one line per script.
+#   tests/run_all.sh [--installed] [tests/x_audit.py ...]
+# From source: a copy of this checkout with engine/out/bpss_sheet_core.so beside the app
+# (engine/sync_app.sh; FS=<folder> to reuse one). --installed: against the installed package.
+# Each script runs with a throwaway HOME and XDG folders, in the US region unless REGION is
+# set (the audits are written for it; tests/region_run.sh covers a decimal-comma region).
 # DISPLAY must be set (Xvfb).
-cd /tmp/fs
+HERE="$(cd "$(dirname "$0")" && pwd)"
 PP=app
-[ "$1" = "--installed" ] && { PP=/usr/lib/bpss-sheet; shift; }
+if [ "$1" = "--installed" ]; then
+  PP=/usr/lib/bpss-sheet; shift
+  cd "$HERE/.."
+else
+  if [ -z "${FS:-}" ]; then
+    FS="$(mktemp -d)"; trap 'rm -rf "$FS"' EXIT
+    "$HERE/../engine/sync_app.sh" "$FS" >/dev/null || exit 1
+  fi
+  cd "$FS"
+fi
+REGION="${REGION:-en_US.UTF-8}"
 FAIL=0
 for t in ${@:-tests/*_audit.py tests/command_walk.py}; do
-  out=$(BPSS_TEST_SCRIPT=$t PYTHONPATH=$PP timeout 900 python3 -m bpss_sheet 2>&1)
+  H="$(mktemp -d)"
+  out=$(HOME="$H" XDG_CONFIG_HOME="$H/.config" XDG_DATA_HOME="$H/.local/share" XDG_CACHE_HOME="$H/.cache" \
+        LANG="$REGION" LC_ALL="$REGION" BPSS_SHEET_REGION="$REGION" \
+        BPSS_TEST_SCRIPT=$t PYTHONPATH=$PP timeout 900 python3 -m bpss_sheet 2>&1)
   rc=$?
+  rm -rf "$H"
   p=$(echo "$out" | grep -c '^PASS')
   f=$(echo "$out" | grep -c '^FAIL')
   extra=""

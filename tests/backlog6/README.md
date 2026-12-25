@@ -4,8 +4,8 @@ The scripts behind Backlog 6. They are probes, not gate tests: each prints what 
 
 - Engine, no display: `formulas.py`, `formulas2.py` (1,219 formulas), `fmt.py`, `structure.py`, `rt.py`, `rt3.py`
   (round trips; need python3-openpyxl), `fuzz.py`, `fuzz2.py`, `fuzz3.py`, `p9.py` (panics, hangs, deep nesting).
-  Run inside the 22.04 root: `python3 formulas.py <dir with bpss_sheet_core.so> <Blank.xlsx> excel_fns.txt`.
+  Run as `python3 formulas.py <dir with bpss_sheet_core.so> <Blank.xlsx> excel_fns.txt` (the engine from engine/build.sh).
 - The window, real X input through xdotool: `uiharn.py` is the harness, `ui_*.py` the probes, `runui.sh <probe> [display]`
-  runs one from /srv/jammy/tmp/b6 against the source tree at /tmp/fs.
+  runs one from this folder against a copy of the checkout (engine/sync_app.sh) with a throwaway HOME.
 - `validate.py`: well-formedness, relationships, content types, openpyxl and LibreOffice for any .xlsx.
 - `FINDINGS.md`: the working notes the backlog was written from.

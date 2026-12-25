@@ -1,4 +1,5 @@
 # Backlog 6 — Spreadsheet 0.22.0 (master 48e3248) — findings so far
+(Historical notes, 0.22.0: the paths below are the old build machine's; the probes now run from this folder, see README.md.)
 Probes in /home/claude/b6 (copied to /srv/jammy/tmp/b6). Engine built to /srv/jammy/tmp/fs.
 
 ## Confirmed

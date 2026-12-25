@@ -1,16 +1,10 @@
 #!/bin/bash
-# S3-15: the map chart tests, run with no network at all. `unshare -n` gives the
-# process an empty network namespace — no interfaces but loopback — so anything
-# that tried to fetch a map would fail rather than quietly succeed.
+# S3-15: the map chart tests, run with no network at all. `unshare -rn` gives the process an empty
+# network namespace (no interfaces but loopback, no root needed) so anything that tried to fetch
+# a map would fail rather than quietly succeed. Runs the engine's tests in place on this PC.
 set -e
-cd /home/claude/bpss-sheet
-mkdir -p /srv/jammy/src/fse
-rm -rf /srv/jammy/src/fse/src; cp -r engine/src /srv/jammy/src/fse/
-rm -rf /srv/jammy/src/fse/testdata; cp -r engine/testdata /srv/jammy/src/fse/
-rm -rf /srv/jammy/src/fse/data; cp -r engine/data /srv/jammy/src/fse/
-cp engine/Cargo.toml engine/build.rs /srv/jammy/src/fse/
-unshare -n chroot /srv/jammy bash -c '
-  . /root/cargoenv.sh
+R="$(cd "$(dirname "$0")/.." && pwd)"
+unshare -rn bash -c '
   ip link show 2>/dev/null | grep -c "^[0-9]" | sed "s/^/network interfaces visible: /"
-  cd /src/fse && cargo test --no-default-features --lib 2>&1
-' | grep -E "interfaces visible|test result|FAILED|panicked"
+  "$0/engine/b.sh" test --offline --no-default-features --lib
+' "$R" | grep -E "interfaces visible|test result|FAILED|panicked"

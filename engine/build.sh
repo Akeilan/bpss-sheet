@@ -1,10 +1,11 @@
 #!/bin/bash
-# Build the engine (release) in the Ubuntu 22.04 build root and put the module at
-# engine/out/bpss_sheet_core.so. Run the Rust tests first.
+# Build the engine (release) in place and put the module at engine/out/bpss_sheet_core.so.
+# Runs the Rust tests first.
 set -e
+set -o pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 "$HERE/b.sh" test --no-default-features --lib | tail -3
 "$HERE/b.sh" build --release | tail -2
 mkdir -p "$HERE/out"
-cp /srv/jammy/src/fse/target/release/libbpss_sheet_core.so "$HERE/out/bpss_sheet_core.so"
+cp "$HERE/target/release/libbpss_sheet_core.so" "$HERE/out/bpss_sheet_core.so"
 echo "engine: $HERE/out/bpss_sheet_core.so"
