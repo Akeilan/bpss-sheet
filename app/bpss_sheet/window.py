@@ -2518,7 +2518,8 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
             inside = target[0] >= src[0] and target[1] >= src[1] and target[2] <= src[2] and target[3] <= src[3]
             if inside:
                 cut = (target[2] + 1, src[1], src[2], src[3]) if target[2] < src[2] else (src[0], target[3] + 1, src[2], src[3])
-                b.clear_contents(g.sheet, [cut], "AutoFill")
+                # the rows a filter hides keep what they have (SR-36)
+                b.clear_contents(g.sheet, self.visible_runs(cut), "AutoFill")
             else:
                 single = src[0:2] == src[2:4]
                 v = b.value(g.sheet, src[0], src[1])

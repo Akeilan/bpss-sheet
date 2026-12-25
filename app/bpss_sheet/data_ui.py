@@ -46,9 +46,65 @@ def _header_names(win, rg, header):
 
 
 # ------------------------------------------------------------------ sort
-def sort_quick(win, ascending):
+def _beside_selection(win, rg):
+    """SR-36: the data region around a selected block when it reaches into columns next to
+    the block (data the sort would leave behind, splitting its rows), else None."""
+    g = win.grid
+    r1, c1, r2, c2 = rg
+    if (r1, c1) == (r2, c2) or r1 == 0 and r2 >= MAX_ROWS - 1 or c1 == 0 and c2 >= MAX_COLS - 1:
+        return None
+    reg = tuple(win.book.current_region(g.sheet, r1, c1))
+    big = (min(r1, reg[0]), min(c1, reg[1]), max(r2, reg[2]), max(c2, reg[3]))
+    if big[1] < c1 or big[3] > c2:
+        return big
+    return None
+
+
+def sort_warning(win):
+    """Sort Warning: data next to the selection. 'expand', 'current' or None (Cancel)."""
+    d = Gtk.Dialog(title="Sort Warning", transient_for=win, modal=True)
+    d.get_style_context().add_class("bpss-dialog")
+    d.add_button("Sort", Gtk.ResponseType.OK)
+    d.add_button("Cancel", Gtk.ResponseType.CANCEL)
+    d.set_default_response(Gtk.ResponseType.OK)
+    box = d.get_content_area()
+    box.set_border_width(12)
+    box.set_spacing(8)
+    box.pack_start(Gtk.Label(label="There is data next to your selection. Since you have not selected this data, "
+                             "it will not be sorted.", xalign=0, wrap=True, max_width_chars=56), False, False, 0)
+    box.pack_start(Gtk.Label(label="What do you want to do?", xalign=0), False, False, 0)
+    d.expand = Gtk.RadioButton.new_with_mnemonic_from_widget(None, "_Expand the selection")
+    d.current = Gtk.RadioButton.new_with_mnemonic_from_widget(d.expand, "_Continue with the current selection")
+    box.pack_start(d.expand, False, False, 0)
+    box.pack_start(d.current, False, False, 0)
+    d.expand.set_active(True)
+    d.show_all()
+    r = d.run()
+    how = "expand" if d.expand.get_active() else "current"
+    d.destroy()
+    return how if r == Gtk.ResponseType.OK else None
+
+
+def _sort_range(win):
+    """The range a sort works on, after asking when the selection leaves data beside it
+    (None: cancelled)."""
     g = win.grid
     rg = _data_range(win)
+    big = _beside_selection(win, tuple(g.sel.ranges[-1]))
+    if big is not None:
+        how = sort_warning(win)
+        if how is None:
+            return None
+        if how == "expand":
+            rg = big
+    return rg
+
+
+def sort_quick(win, ascending):
+    g = win.grid
+    rg = _sort_range(win)
+    if rg is None:
+        return
     if not win.book.has_content(g.sheet, rg[0], rg[1]) and rg[0] == rg[2]:
         win.dialogs.message("This can't be applied to the selected range. Select a single cell in a range and try again.")
         return
@@ -250,7 +306,9 @@ class SortDialog(Gtk.Dialog):
 
 def sort_custom(win):
     g = win.grid
-    rg = _data_range(win)
+    rg = _sort_range(win)
+    if rg is None:
+        return
     d = SortDialog(win, rg)
     r = d.run()
     keys, header = d.keys(), d.header.get_active()

@@ -1418,3 +1418,73 @@ fn sr12_scenarios_filters_cf_validation_keep_dot_decimals() {
     assert!(x.contains("val=\"0.125\"") && x.contains("<formula1>2.5</formula1>"), "{}", x);
     crate::locale::set(crate::locale::Locale::default());
 }
+
+/// SR-36: a sort under an active filter takes the hidden rows along (the filter is applied
+/// again, in the same undo step), and filling over filtered rows leaves them alone.
+#[test]
+fn sr36_sort_and_fill_respect_filtered_rows() {
+    use crate::book_data::{FilterKind, SortKey};
+    let mut b = Book::new_empty();
+    for (r, (name, q)) in [("Name", ""), ("pear", "7"), ("apple", "3"), ("fig", "9"), ("apple", "1"), ("kiwi", "5")].iter().enumerate() {
+        b.set_input(0, r as u32, 0, name).unwrap();
+        b.set_input(0, r as u32, 1, q).unwrap();
+    }
+    let rc = Rect::new(0, 0, 5, 1);
+    b.set_autofilter(0, Some(rc)).unwrap();
+    b.filter_column(0, 0, Some(FilterKind::Values { values: vec!["apple".into()], blank: false })).unwrap();
+    b.sort_range(0, rc, &[SortKey { line: 1, ascending: true, on: Default::default() }], true, false).unwrap();
+    let shown: Vec<String> = (1..6).filter(|r| !b.sheets[0].row_hidden(*r)).map(|r| b.display(0, r, 0)).collect();
+    assert_eq!(shown, vec!["apple", "apple"], "after the sort only the filtered-in rows show");
+    let hidden: Vec<String> = (1..6).filter(|r| b.sheets[0].row_hidden(*r)).map(|r| b.display(0, r, 0)).collect();
+    assert_eq!(hidden.len(), 3);
+    assert!(!hidden.contains(&"apple".to_string()));
+    // one undo step puts the order and the hidden rows back
+    b.undo();
+    assert_eq!(b.display(0, 1, 0), "pear");
+    assert!(b.sheets[0].row_hidden(1) && !b.sheets[0].row_hidden(2) && !b.sheets[0].row_hidden(4));
+    // a sort with a filter but no condition hides nothing
+    b.clear_filters(0).unwrap();
+    b.sheets[0].rows.entry(3).or_default().hidden = true;   // hidden by hand
+    b.sort_range(0, rc, &[SortKey { line: 0, ascending: true, on: Default::default() }], true, false).unwrap();
+    assert!(b.sheets[0].row_hidden(3), "a row hidden by hand stays hidden");
+    b.sheets[0].rows.entry(3).or_default().hidden = false;
+
+    // fill down (fill handle) over filtered rows: the hidden ones keep their values
+    let filtered = |keys: &[&str], vals: &[&str]| -> Book {
+        let mut b = Book::new_empty();
+        b.set_input(0, 0, 0, "Key").unwrap();
+        b.set_input(0, 0, 1, "Val").unwrap();
+        for (r, (k, v)) in keys.iter().zip(vals.iter()).enumerate() {
+            b.set_input(0, r as u32 + 1, 0, k).unwrap();
+            b.set_input(0, r as u32 + 1, 1, v).unwrap();
+        }
+        b.set_autofilter(0, Some(Rect::new(0, 0, keys.len() as u32, 1))).unwrap();
+        b.filter_column(0, 0, Some(FilterKind::Values { values: vec!["a".into()], blank: false })).unwrap();
+        b
+    };
+    let col = |b: &Book, n: u32| -> Vec<String> { (1..=n).map(|r| b.display(0, r, 1)).collect() };
+    let mut b = filtered(&["a", "b", "a", "b", "a"], &["1", "x", "y", "z", "w"]);
+    assert!(b.row_filtered(0, 2) && b.row_filtered(0, 4) && !b.row_filtered(0, 3));
+    // a copy (Ctrl+drag, or one number dragged)
+    b.autofill(0, Rect::new(1, 1, 1, 1), Rect::new(1, 1, 5, 1), false, false, false).unwrap();
+    assert_eq!(col(&b, 5), vec!["1", "x", "1", "z", "1"]);
+    b.undo();
+    assert_eq!(col(&b, 5), vec!["1", "x", "y", "z", "w"]);
+    // Fill Series (what Ctrl + drag of one number runs) skips them too
+    b.fill_series(0, Rect::new(1, 1, 5, 1), false, "linear", "day", 1.0, None, false).unwrap();
+    assert_eq!(col(&b, 5), vec!["1", "x", "2", "z", "3"]);
+    // two numbers on rows that show: the series counts on through the rows that show
+    let mut b = filtered(&["a", "a", "a", "b", "a", "b", "a"], &["1", "2", "", "z", "", "", ""]);
+    b.autofill(0, Rect::new(1, 1, 2, 1), Rect::new(1, 1, 7, 1), true, false, false).unwrap();
+    assert_eq!(col(&b, 7), vec!["1", "2", "3", "z", "4", "", "5"]);
+    // filling up as well
+    let mut b = filtered(&["a", "b", "a", "a"], &["", "keep", "2", "3"]);
+    b.autofill(0, Rect::new(3, 1, 4, 1), Rect::new(1, 1, 4, 1), true, false, false).unwrap();
+    assert_eq!(col(&b, 4), vec!["1", "keep", "2", "3"]);
+    // filling right on a filtered row leaves it alone
+    let mut b = filtered(&["a", "b", "a"], &["", "", ""]);
+    b.set_input(0, 2, 2, "keep").unwrap();
+    b.autofill(0, Rect::new(1, 0, 3, 0), Rect::new(1, 0, 3, 2), false, false, false).unwrap();
+    assert_eq!(b.display(0, 2, 2), "keep");
+    assert_eq!(b.display(0, 3, 2), "a");
+}

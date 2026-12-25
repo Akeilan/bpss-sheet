@@ -173,6 +173,88 @@ check("Filter again turns it off and shows the rows", b.autofilter(S) is None an
 win.run("undo")
 check("undo turns it back on with its filter", b.autofilter(S) is not None and 0 in b.autofilter(S)["columns"])
 
+# ------------------------------------------------------------------ SR-36 hidden rows and partial sorts
+win.run("insert-sheet")
+pump()
+S = g.sheet
+for r, row in enumerate([("Name", "Qty", "Note"), ("pear", "7", "p"), ("apple", "3", "a1"), ("fig", "9", "f"),
+                         ("apple", "1", "a2"), ("kiwi", "5", "k")]):
+    for c, v in enumerate(row):
+        b.set_input(S, r, c, v)
+sel(1, 0)
+win.run("filter")
+m = data_ui.filter_menu(win, 0, None)
+m.set_checked(["apple"])
+m.ok()
+sel(2, 1)
+win.run("sort-asc")
+shown = [(b.display(S, r, 0), b.display(S, r, 2)) for r in range(1, 6) if b.row_px(S, r) > 0]
+check("SR-36: a sort under a filter still shows only the filtered-in rows", shown == [("apple", "a2"), ("apple", "a1")], shown)
+hid = [b.display(S, r, 0) for r in range(1, 6) if b.row_px(S, r) == 0]
+check("SR-36: and the rows it hides are the others", sorted(hid) == ["fig", "kiwi", "pear"], hid)
+# the fill handle (dragged down over the filtered column C) leaves the hidden rows alone
+vis = [r for r in range(1, 6) if b.row_px(S, r) > 0]
+before = {r: b.input(S, r, 2) for r in range(1, 6)}
+win.fill_handle((vis[0], 2, vis[0], 2), (vis[0], 2, 5, 2), ctrl=True)   # copy
+after = {r: b.input(S, r, 2) for r in range(1, 6)}
+check("SR-36: the fill handle fills the rows that show", all(after[r] == before[vis[0]] for r in vis), after)
+check("SR-36: and leaves the rows a filter hides as they were",
+      all(after[r] == before[r] for r in range(1, 6) if r not in vis), (before, after))
+win.run("undo")
+# dragging the handle back inside the block clears only the rows that show
+win.fill_handle((1, 2, 5, 2), (1, 2, 1, 2))
+after = {r: b.input(S, r, 2) for r in range(1, 6)}
+check("SR-36: shrinking the fill clears only the rows that show",
+      all(after[r] == "" for r in vis if r > 1) and all(after[r] == before[r] for r in range(2, 6) if r not in vis), (before, after))
+win.run("undo")
+win.run("filter")      # off
+
+# a sort of one column with data beside it asks first (Expand the selection is the default)
+col_before = [[b.display(S, r, c) for c in range(3)] for r in range(1, 6)]
+g.sel.ranges = [(1, 1, 5, 1)]
+g.sel.active = (1, 1)
+asked = []
+
+
+def warn_expand(d):
+    asked.append((d.get_title(), d.expand.get_active()))
+    return Gtk.ResponseType.OK
+
+
+SCRIPT.append(warn_expand)
+win.run("sort-asc")
+check("SR-36: sorting part of the data warns first", asked and asked[0] == ("Sort Warning", True), asked)
+rows_now = [[b.display(S, r, c) for c in range(3)] for r in range(1, 6)]
+check("SR-36: Expand the selection sorts whole rows", sorted(rows_now) == sorted(col_before)
+      and [x[1] for x in rows_now] == ["1", "3", "5", "7", "9"], rows_now)
+win.run("undo")
+
+
+def warn_current(d):
+    d.current.set_active(True)
+    return Gtk.ResponseType.OK
+
+
+g.sel.ranges = [(1, 1, 5, 1)]
+g.sel.active = (1, 1)
+SCRIPT.append(warn_current)
+win.run("sort-desc")
+rows_now = [[b.display(S, r, c) for c in range(3)] for r in range(1, 6)]
+check("SR-36: Continue with the current selection sorts the column alone",
+      [x[1] for x in rows_now] == ["9", "7", "5", "3", "1"] and [x[0] for x in rows_now] == [x[0] for x in col_before], rows_now)
+win.run("undo")
+g.sel.ranges = [(1, 1, 5, 1)]
+g.sel.active = (1, 1)
+SCRIPT.append(lambda d: Gtk.ResponseType.CANCEL)
+win.run("sort-asc")
+check("SR-36: Cancel sorts nothing", [[b.display(S, r, c) for c in range(3)] for r in range(1, 6)] == col_before)
+n = len(SEEN)
+g.sel.ranges = [(0, 0, 5, 2)]
+g.sel.active = (1, 0)
+win.run("sort-asc")
+check("SR-36: a selection holding the whole region sorts without asking", len(SEEN) == n, SEEN[n:])
+win.run("undo")
+
 print("dialogs:", SEEN)
 print("ERRORS IN CALLBACKS: %d" % len(ERRORS))
 for e in ERRORS[:5]:

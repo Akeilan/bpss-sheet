@@ -210,8 +210,20 @@ impl Book {
                 }
             }
         }
+        // SR-36: a filter's hidden rows follow the data, so the rows it hid before the sort
+        // don't now hold other rows' data out of sight (the same step undoes both)
+        if self.has_active_filter(s) {
+            self.apply_filter(s);
+        }
         self.commit();
         Ok(())
+    }
+
+    /// Whether an AutoFilter or a table filter on the sheet has a condition set.
+    pub fn has_active_filter(&self, s: usize) -> bool {
+        let sh = &self.sheets[s];
+        sh.autofilter.as_ref().map(|af| !af.cols.is_empty()).unwrap_or(false)
+            || sh.tables.iter().any(|t| t.filter_button && t.filter.as_ref().map(|af| !af.cols.is_empty()).unwrap_or(false))
     }
 
     /// Remove Duplicates: rows of rc whose values in `cols` repeat an earlier row are

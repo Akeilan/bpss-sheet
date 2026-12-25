@@ -248,6 +248,10 @@ impl Book {
         self.begin("AutoFill", s);
         let lines: Vec<u32> = if vertical { (src.c1..=src.c2).collect() } else { (src.r1..=src.r2).collect() };
         for line in lines {
+            // SR-36: the rows a filter hides keep what they have, as Fill Down does
+            if !vertical && self.row_filtered(s, line) {
+                continue;
+            }
             let cells: Vec<(u32, u32)> = if vertical {
                 (src.r1..=src.r2).map(|r| (r, line)).collect()
             } else {
@@ -289,6 +293,13 @@ impl Book {
                 (src.c2 + 1..=target.c2).enumerate().map(|(t, c)| (k + t as i64, (line, c))).collect()
             } else {
                 (target.c1..src.c1).rev().enumerate().map(|(t, c)| (-(t as i64) - 1, (line, c))).collect()
+            };
+            // filling down or up, the series counts on through the rows that show only
+            let targets: Vec<(i64, (u32, u32))> = if vertical {
+                targets.into_iter().filter(|(_, (r, _))| !self.row_filtered(s, *r)).enumerate()
+                    .map(|(t, (_, at))| (if down { k + t as i64 } else { -(t as i64) - 1 }, at)).collect()
+            } else {
+                targets
             };
             for (ti, (r, c)) in targets {
                 let si = ti.rem_euclid(k) as usize;
@@ -380,7 +391,12 @@ impl Book {
         let mut n = 0;
         let lines: Vec<u32> = if by_rows { (rc.r1..=rc.r2).collect() } else { (rc.c1..=rc.c2).collect() };
         for line in lines {
-            let pos: Vec<(u32, u32)> = if by_rows { (rc.c1..=rc.c2).map(|c| (line, c)).collect() } else { (rc.r1..=rc.r2).map(|r| (r, line)).collect() };
+            // SR-36: the rows a filter hides keep what they have
+            if by_rows && self.row_filtered(s, line) {
+                continue;
+            }
+            let pos: Vec<(u32, u32)> = if by_rows { (rc.c1..=rc.c2).map(|c| (line, c)).collect() }
+                else { (rc.r1..=rc.r2).filter(|r| !self.row_filtered(s, *r)).map(|r| (r, line)).collect() };
             // with Trend: a best-fit line through the numbers already there
             let filled: Vec<f64> = pos.iter().map_while(|(r, c)| match self.sheets[s].value(*r, *c) {
                 Value::Num(x) => Some(x),
