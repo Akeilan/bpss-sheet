@@ -232,6 +232,70 @@ got = [b.value(ms, r, 1) for r in range(1, 5)]
 check("SR-35: the Data Model keeps -5, 2.5 and -0.125 as numbers", got[:3] == [-5.0, 2.5, -0.125], got)
 check("SR-35: and text that looks like a number stays text", got[3] == "-7" and not b.is_formula(ms, 4, 1), (got[3], b.input(ms, 4, 1)))
 
+# ---- SR-39: CSV open picks the right separator; save writes full precision, safely
+from bpss_sheet import window as Wmod  # noqa: E402
+tmpd = tempfile.mkdtemp()
+semi = os.path.join(tmpd, "semi.csv")
+open(semi, "wb").write("Item;Amount\r\na;1,5\r\nb;2,25\r\nc;3\r\n".encode("cp1252"))
+comma = os.path.join(tmpd, "comma.csv")
+open(comma, "wb").write('Item,Amount\r\na,1.5\r\n"b,c",2.25\r\n'.encode("cp1252"))
+check("SR-39: a semicolon file with decimal commas splits on ;", Wmod.csv_delimiter(open(semi).read(), semi) == ";")
+# what csv.Sniffer read as comma-separated
+check("SR-39: and so does one where every field is a decimal number",
+      Wmod.csv_delimiter("1,5;2,25\r\n3,5;4,75\r\n") == ";" and Wmod.csv_delimiter("a;1,5\r\nb;2,5\r\n") == ";")
+check("SR-39: a comma file splits on ,", Wmod.csv_delimiter(open(comma).read(), comma) == ",")
+check("SR-39: a | separated file splits on |", Wmod.csv_delimiter("a|b\n1|2\n") == "|")
+win.load(semi)
+pump(0.2)
+cb = win.book
+check("SR-39: the semicolon file opens in two columns", (cb.display(0, 1, 0), cb.sheet_count) == ("a", 1) and cb.input(0, 1, 1) != "",
+      [cb.input(0, 1, c) for c in range(3)])
+if DEC == ",":
+    check("SR-39: and 1,5 is the number 1.5 here", cb.value(0, 1, 1) == 1.5 and cb.value(0, 2, 1) == 2.25, (cb.value(0, 1, 1), cb.value(0, 2, 1)))
+sepf = os.path.join(tmpd, "sep.csv")
+open(sepf, "wb").write(b"sep=;\r\nx;y\r\n1;2\r\n")
+win.load(sepf)
+pump(0.2)
+check("SR-39: a sep=; file opens without the sep line", [win.book.display(0, 0, c) for c in range(2)] == ["x", "y"],
+      [win.book.display(0, 0, c) for c in range(2)])
+win.new_book()
+pump(0.1)
+nb = win.book
+put_value(nb, 0, 0, 0, 1.0 / 3)
+put_value(nb, 0, 0, 1, 1234567.125)
+nb.set_input(0, 0, 2, "text")
+put_value(nb, 0, 1, 0, 0.5)
+nb.set_number_format(0, [(1, 0, 1, 0)], "0%")
+out = os.path.join(tmpd, "out.csv")
+open(out, "wb").write(b"old contents")
+os.chmod(out, 0o640)
+win.save_csv(out, "csv")
+raw = open(out, "rb").read().decode("cp1252").split("\r\n")
+sep = regional.list_separator()
+check("SR-39: a General number is written in full", raw[0].split(sep)[0] == loc("0.333333333333333"), raw[0])
+check("SR-39: and 1234567.125 is not rounded", raw[0].split(sep)[1] == loc("1234567.125"), raw[0])
+check("SR-39: a formatted number is written as it shows", raw[1].split(sep)[0] == "50%", raw[1])
+check("SR-39: the file keeps its permissions", (os.stat(out).st_mode & 0o777) == 0o640, oct(os.stat(out).st_mode))
+win.load(out)
+pump(0.2)
+check("SR-39: written and opened again in this region: the same 1/3", abs(win.book.value(0, 0, 0) - 1.0 / 3) < 1e-14, win.book.value(0, 0, 0))
+# a write that fails half way leaves the old file whole and no temporary file behind
+before = open(out, "rb").read()
+_fsync = os.fsync
+
+
+def boom(fd):
+    raise OSError(28, "No space left on device")
+
+
+os.fsync = boom
+win.dialogs.message = lambda text, title="": INFO.append((title, text))
+ok = win.save_csv(out, "csv")
+os.fsync = _fsync
+check("SR-39: a failed save says so", ok is False)
+check("SR-39: and leaves the old file as it was", open(out, "rb").read() == before)
+check("SR-39: with no temporary file left", sorted(os.listdir(tmpd)) == ["comma.csv", "out.csv", "semi.csv", "sep.csv"], os.listdir(tmpd))
+
 print("ERRORS IN CALLBACKS: %d" % len(ERRORS))
 for e in ERRORS[:5]:
     print(e)

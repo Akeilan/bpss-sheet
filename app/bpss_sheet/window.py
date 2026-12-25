@@ -47,6 +47,78 @@ def _open_brackets(body):
     return n
 
 
+
+def csv_delimiter(text, path=""):
+    """SR-39: the field separator of a CSV/TSV file. Files from this PC's region are split on
+    its list separator (";" where the decimal mark is a comma, as this program and the
+    original write them); a file that splits evenly on another separator instead uses that.
+    csv.Sniffer guessed "," for "1,5;2,5" and broke every decimal number in two."""
+    from . import regional
+    if path.lower().endswith((".tsv", ".tab")):
+        return "\t"
+    sample = text[:65536]
+    lines = [ln for ln in sample.splitlines()[:50] if ln.strip()]
+    if len(text) > len(sample) and len(lines) > 1 and len(lines) < 50:
+        lines = lines[:-1]          # the sample may end inside the last line
+
+    def even(d):
+        """Fields per line when every line has the same number (more than one), else 0."""
+        try:
+            counts = {len(row) for row in csv.reader(lines, delimiter=d)}
+        except csv.Error:
+            return 0
+        return counts.pop() if len(counts) == 1 and min(counts or {0}) > 1 else 0
+    own = regional.list_separator()
+    if not lines:
+        return own
+    cands = [d for d in (own, "\t", ";", ",", "|") if even(d)]
+    if len(cands) > 1:
+        # more than one splits evenly ("1,5;2,25" on "," and on ";"): the one whose fields
+        # are whole (a number in either form, or no other separator inside) wins, else the
+        # region's
+        import re
+        num = re.compile(r"^\s*-?\d+([.,]\d+)?\s*$")
+
+        def clean(d):
+            fields = [f for row in csv.reader(lines, delimiter=d) for f in row]
+            others = [x for x in ("\t", ";", ",", "|") if x != d]
+            ok = sum(1 for f in fields if num.match(f) or not any(x in f for x in others))
+            return ok / max(len(fields), 1)
+        return max(cands, key=lambda d: (clean(d), d == own))
+    if cands:
+        return cands[0]
+    # uneven everywhere: the separator that appears most outside quotes, else the region's
+    counts = {d: sum(ln.count(d) for ln in lines) for d in ("\t", ";", ",")}
+    d = max(counts, key=lambda k: (counts[k], k == own))
+    return d if counts[d] else own
+
+
+def write_file_safely(path, data):
+    """SR-39: write to a temporary file next to path, then rename it over path, so a failed
+    write (a full disk, a lost network share) never leaves the old file cut short. Keeps the
+    old file's permissions."""
+    path = os.path.realpath(path)
+    folder = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".~" + os.path.basename(path) + ".", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+        except FileNotFoundError:
+            um = os.umask(0)
+            os.umask(um)
+            os.chmod(tmp, 0o666 & ~um)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
 class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
     def __init__(self, app, path=None, share=None):
         Gtk.ApplicationWindow.__init__(self, application=app)
@@ -352,14 +424,13 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         book = Book.open(self.app.blank_template())
         with open(path, "rb") as fb:
             text, _enc = decode_text(fb.read())
+        if text.startswith("sep=") and len(text) > 4 and text[5:6] in ("\r", "\n", ""):
+            # Excel's "sep=;" first line names the separator
+            delim, text = text[4], text[5:].lstrip("\r\n")
+        else:
+            delim = csv_delimiter(text, path)
         f = io.StringIO(text, newline=None)
         if True:
-            sample = text[:65536]
-            delim = "\t" if path.lower().endswith(".tsv") else ","
-            try:
-                delim = csv.Sniffer().sniff(sample, delimiters=",;\t").delimiter
-            except csv.Error:
-                pass
             for r, row in enumerate(csv.reader(f, delimiter=delim)):
                 for c, v in enumerate(row):
                     if v != "" and r < MAX_ROWS and c < MAX_COLS:
@@ -1345,13 +1416,23 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         separated by semicolons (the region's list separator), as there."""
         from . import regional
         g = self.grid
-        ext = self.book.used_extent(g.sheet)
+        b = self.book
+        ext = b.used_extent(g.sheet)
         buf = io.StringIO()
         delim = "\t" if kind == "txt" else regional.list_separator()
         w = csv.writer(buf, delimiter=delim, lineterminator="\r\n")
+
+        def field(r, c):
+            # SR-39: a number in General format is written in full (15 digits, the region's
+            # decimal mark), not as the cell shows it in its width ("0.333333333"); formatted
+            # numbers, dates and text as they show, as the original does
+            v = b.value(g.sheet, r, c)
+            if isinstance(v, float) and not isinstance(v, bool) and b.number_format(g.sheet, r, c) == "General":
+                return regional.num_text(v)
+            return b.display(g.sheet, r, c)
         if ext:
             for r in range(ext[0] + 1):
-                row = [self.book.display(g.sheet, r, c) for c in range(ext[1] + 1)]
+                row = [field(r, c) for c in range(ext[1] + 1)]
                 while row and row[-1] == "" and kind == "txt":
                     row.pop()
                 w.writerow(row)
@@ -1366,8 +1447,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
                 data = text.encode("cp1252", errors="replace")
                 lost = True
         try:
-            with open(path, "wb") as f:
-                f.write(data)
+            write_file_safely(path, data)
         except OSError as e:
             self.dialogs.message("The file couldn't be saved.\n\n%s" % e)
             return False
