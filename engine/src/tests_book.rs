@@ -1300,3 +1300,121 @@ fn scenarios_and_solver() {
     assert_eq!(b2.scenarios(0), vec![sc]);
     assert_eq!(b2.solver_model(0).constraints.len(), 3);
 }
+
+// ------------------------------------------------------------------ SR-12: decimal-comma regions
+
+fn dutch() {
+    let mut l = crate::locale::Locale::default();
+    l.decimal = ',';
+    l.group = '.';
+    l.date_order = crate::locale::DateOrder::Dmy;
+    l.short_date = "d-m-yyyy".into();
+    l.currency = "€".into();
+    l.currency_before = true;
+    l.currency_space = true;
+    crate::locale::set(l);
+}
+
+fn raw_pieces(b: &Book, s: usize) -> String {
+    b.sheets[s].pieces.iter().filter_map(|p| match p {
+        crate::sheet::Piece::Raw(_, x) => Some(x.clone()),
+        _ => None,
+    }).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn sr12_set_number_is_region_neutral() {
+    dutch();
+    let mut b = Book::new_empty();
+    // what the program used to do: "%.15g" text through typing, read in the region
+    b.set_input(0, 0, 0, "0.125").unwrap();
+    assert_eq!(b.value(0, 0, 0), Value::num(125.0), "the old path really did corrupt");
+    for (r, v) in [0.125, -2.5, 2.5, 1e-7, 123456789.125, 0.0, -0.0, 1e21].iter().enumerate() {
+        b.set_number(0, r as u32, 1, *v).unwrap();
+        assert_eq!(b.value(0, r as u32, 1), Value::num(*v), "{}", v);
+        assert!(!b.is_formula(0, r as u32, 1));
+    }
+    assert_eq!(b.input(0, 0, 1), "0,125");
+    assert_eq!(b.input(0, 1, 1), "-2,5");
+    // fifteen digits, as typing it would keep
+    b.set_number(0, 10, 1, 0.1 + 0.2).unwrap();
+    assert_eq!(b.value(0, 10, 1), Value::num(0.3));
+    // no automatic percent: 12.5 put into a percent cell stays 12.5 (typing 12,5 there is 12.5 %)
+    b.set_number_format(0, &[Rect::new(11, 1, 11, 1)], "0%").unwrap();
+    b.set_number(0, 11, 1, 12.5).unwrap();
+    assert_eq!(b.value(0, 11, 1), Value::num(12.5));
+    // a text-formatted cell still gets the number
+    b.set_number_format(0, &[Rect::new(12, 1, 12, 1)], "@").unwrap();
+    b.set_number(0, 12, 1, 2.5).unwrap();
+    assert_eq!(b.value(0, 12, 1), Value::num(2.5));
+    // not finite: #NUM!, and undo works
+    b.set_number(0, 13, 1, f64::NAN).unwrap();
+    assert_eq!(b.value(0, 13, 1), Value::Err(XlErr::Num));
+    b.undo();
+    assert_eq!(b.value(0, 13, 1), Value::Empty);
+    crate::locale::set(crate::locale::Locale::default());
+}
+
+#[test]
+fn sr12_value_conversions() {
+    dutch();
+    use crate::locale::{value_to_file, value_to_region};
+    assert_eq!(value_to_file("2,5"), "2.5");
+    assert_eq!(value_to_file("-2,5"), "-2.5");
+    assert_eq!(value_to_file("1.234,5"), "1234.5");
+    assert_eq!(value_to_file("50%"), "0.5");
+    assert_eq!(value_to_file("abc"), "abc");
+    assert_eq!(value_to_file("=A1*2"), "=A1*2");
+    assert_eq!(value_to_region("2.5"), "2,5");
+    assert_eq!(value_to_region("0.125"), "0,125");
+    assert_eq!(value_to_region("10"), "10");
+    assert_eq!(value_to_region("a.b"), "a.b");
+    for t in ["2,5", "0,125", "-7,25", "1000"] {
+        assert_eq!(value_to_region(&value_to_file(t)), t);
+    }
+    crate::locale::set(crate::locale::Locale::default());
+    assert_eq!(value_to_file("2.5"), "2.5");
+    assert_eq!(value_to_file("1,000"), "1000");
+    assert_eq!(value_to_region("2.5"), "2.5");
+}
+
+#[test]
+fn sr12_scenarios_filters_cf_validation_keep_dot_decimals() {
+    dutch();
+    let mut b = Book::new_empty();
+    // scenarios: typed 0,125 is stored 0.125 and shown as a number
+    let sc = crate::whatif::Scenario { name: "Low".into(), locked: true, cells: vec![((0, 0), crate::locale::value_to_file("0,125"))], ..Default::default() };
+    b.set_scenarios(0, &[sc], "Add Scenario").unwrap();
+    assert!(raw_pieces(&b, 0).contains("val=\"0.125\""), "{}", raw_pieces(&b, 0));
+    b.show_scenario(0, 0).unwrap();
+    assert_eq!(b.value(0, 0, 0), Value::num(0.125));
+    b.set_input(0, 1, 0, "=A1*2").unwrap();
+    assert_eq!(b.scenario_results(0, &[(1, 0)]), vec![vec![Value::num(0.25)]]);
+    // custom filter "greater than 2,5": the file's val is 2.5 and it matches by number
+    assert!(crate::book_data::custom_match("greaterThan", "2.5", &Value::num(3.0), "3", false));
+    assert!(crate::book_data::custom_match("greaterThan", "0.125", &Value::num(3.0), "3", false), "0.125 is not 125");
+    assert!(crate::book_data::custom_match("greaterThan", "2,5", &Value::num(3.0), "3", false), "older files: region form still read");
+    // conditional formatting: cell value greater than 2,5 is the number 2.5, not the text "2,5"
+    assert_eq!(crate::cf::value_formula("2,5"), "2.5");
+    assert_eq!(crate::cf::value_formula("abc"), "\"abc\"");
+    let sp = crate::cf::RuleSpec { typ: "cellIs".into(), operator: "greaterThan".into(), values: vec!["2,5".into()], fill: Some(0xFF0000), ..Default::default() };
+    b.add_cf_rule(0, &[Rect::new(0, 3, 9, 3)], &sp).unwrap();
+    let sp = crate::cf::RuleSpec { typ: "colorScale".into(), points: vec![("num".into(), "1,5".into(), 0xFF0000), ("max".into(), "".into(), 0x00FF00)], ..Default::default() };
+    b.add_cf_rule(0, &[Rect::new(0, 4, 9, 4)], &sp).unwrap();
+    let x = raw_pieces(&b, 0);
+    assert!(x.contains("<formula>2.5</formula>"), "{}", x);
+    assert!(x.contains("val=\"1.5\""), "{}", x);
+    // validation: a decimal between 2,5 and 7,25 is stored 2.5 and 7.25
+    let dv = crate::validation::DvSpec { kind: "decimal".into(), op: "between".into(), f1: "2,5".into(), f2: "7,25".into(), allow_blank: true, show_error: true, style: "stop".into(), ..Default::default() };
+    b.dv_set(0, &[Rect::new(0, 5, 9, 5)], &dv).unwrap();
+    let x = raw_pieces(&b, 0);
+    assert!(x.contains("<formula1>2.5</formula1>") && x.contains("<formula2>7.25</formula2>"), "{}", x);
+    assert!(b.dv_check(0, 0, 5, "3,5").is_none());
+    assert!(b.dv_check(0, 0, 5, "8").is_some());
+    // saved and opened again: still dot decimals in the file
+    let bytes = b.to_bytes().unwrap();
+    let b2 = Book::from_bytes(&bytes).unwrap();
+    let x = raw_pieces(&b2, 0);
+    assert!(x.contains("val=\"0.125\"") && x.contains("<formula1>2.5</formula1>"), "{}", x);
+    crate::locale::set(crate::locale::Locale::default());
+}

@@ -4,6 +4,7 @@ import re
 
 from gi.repository import Gdk, Gtk, Pango, PangoCairo
 
+from . import regional
 from .core import MAX_COLS, MAX_ROWS, a1, parse_ref
 
 DATE_ORDERS = ["MDY", "DMY", "YMD", "MYD", "DYM", "YDM"]
@@ -129,8 +130,12 @@ class Options:
         self.qualifier = '"'
         self.breaks = []
         self.formats = {}               # column index -> "general" | "text" | "date:DMY" | "skip"
-        self.decimal = "."
-        self.thousands = ","
+        # the region's separators to start with, as the original does (SR-12)
+        reg = regional.current()
+        self.decimal = reg.get("decimal") or "."
+        self.thousands = reg.get("group") or ("." if self.decimal == "," else ",")
+        if self.thousands == self.decimal:
+            self.thousands = "." if self.decimal == "," else ","
         self.trailing_minus = True
         self.headers = False
         self.encoding = "utf-8-sig"
@@ -158,6 +163,19 @@ class Options:
         return out
 
 
+_DOT_NUMBER = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)$")
+
+
+def put_cell(book, sheet, r, c, t, fmt="general"):
+    """One converted field into its cell. A General field convert() made into a number is
+    written with a dot ("0.125"): it goes in as that number, not typed in the region, where
+    a decimal comma read it as 125 (SR-12)."""
+    if fmt == "general" and _DOT_NUMBER.match(t):
+        book.set_number(sheet, r, c, float(t))
+    else:
+        book.set_input(sheet, r, c, t)
+
+
 def put(win, sheet, top, left, cells, label):
     """Write converted rows at (top, left) as one undo step; Text columns get the @ format."""
     b = win.book
@@ -173,8 +191,8 @@ def put(win, sheet, top, left, cells, label):
         for j in text_cols:
             b.set_number_format(sheet, [(top, left + j, top + len(cells) - 1, left + j)], "@")
         for i, row in enumerate(cells):
-            for j, (t, _fmt) in enumerate(row):
-                b.set_input(sheet, top + i, left + j, t)
+            for j, (t, fmt) in enumerate(row):
+                put_cell(b, sheet, top + i, left + j, t, fmt)
     return (top, left, top + max(len(cells), 1) - 1, left + max(width, 1) - 1)
 
 

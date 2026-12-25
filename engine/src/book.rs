@@ -851,10 +851,37 @@ impl Book {
         if let Some(i) = self.pivot_at(s, r, c) {
             return self.pivot_input(i, r, c, text);
         }
+        let xf = self.sheets[s].get(r, c).map(|x| x.s).unwrap_or_else(|| self.sheets[s].style_at(r, c));
+        let text_fmt = self.styles.xf_numfmt(xf) == "@";
+        let typed = interpret(text, self.date1904, text_fmt);
+        self.put_typed(s, r, c, typed, true)
+    }
+
+    /// Put a number the program worked out (Goal Seek, Solver, Consolidate, imports...) into a
+    /// cell. Unlike set_input it is not read as typing: no region separators, no automatic
+    /// percent, never text or a formula (SR-12: 0.125 typed as "0.125" in a decimal-comma
+    /// region read as 125). Rounded to 15 significant digits, as typing it would be.
+    pub fn set_number(&mut self, s: usize, r: u32, c: u32, v: f64) -> Result<(), String> {
+        self.check_cell(s, r, c)?;
+        if let Some(rc) = self.array_range(s, r, c) {
+            if (rc.r1, rc.c1) != (r, c) || rc.count() > 1 {
+                return Err("You can't change part of an array.".into());
+            }
+        }
+        if !self.in_what_if && self.data_table_at(s, r, c).is_some() {
+            return Err("Cannot change part of a data table.".into());
+        }
+        if self.pivot_at(s, r, c).is_some() {
+            return Err("Cannot change this part of a Pivot Table report.".into());
+        }
+        self.put_typed(s, r, c, Typed::Value(Value::num(crate::input::fifteen_digits(v)), None), false)
+    }
+
+    /// Store what set_input or set_number decided a cell holds.
+    fn put_typed(&mut self, s: usize, r: u32, c: u32, typed: Typed, auto_percent: bool) -> Result<(), String> {
         let cur = self.sheets[s].get(r, c).cloned();
         let xf = cur.as_ref().map(|x| x.s).unwrap_or_else(|| self.sheets[s].style_at(r, c));
         let code = self.styles.xf_numfmt(xf);
-        let text_fmt = code == "@";
         let mut cell = Cell { s: xf, ..Default::default() };
         if let Some(cur) = &cur {
             cell.extra = None;
@@ -862,7 +889,7 @@ impl Book {
         }
         let mut new_fmt: Option<String> = None;
         let mut quote = false;
-        match interpret(text, self.date1904, text_fmt) {
+        match typed {
             Typed::Empty => {}
             Typed::Formula(f) => {
                 let f = normalize_formula(&f);
@@ -878,7 +905,7 @@ impl Book {
                 // automatic percent entry: in a cell already formatted as a percentage, 7 means
                 // 7% (numbers below 1 are taken as the fraction they are: 0.1 is 10%)
                 let v = match (&v, &fmt) {
-                    (Value::Num(n), None) if n.abs() >= 1.0 && is_percent_code(&code) => Value::num(n / 100.0),
+                    (Value::Num(n), None) if auto_percent && n.abs() >= 1.0 && is_percent_code(&code) => Value::num(n / 100.0),
                     _ => v,
                 };
                 cell.v = v;

@@ -25,6 +25,21 @@ MAX_ROWS = _c.MAX_ROWS
 MAX_COLS = _c.MAX_COLS
 
 
+def put_value(book, s, r, c, v):
+    """A value the program worked out (Goal Seek, Solver, Consolidate, reports, imports) into a
+    cell. Numbers go in as numbers, never as text typed in the region: "%.15g" text read with a
+    decimal comma made 0.125 into 125, 2.5 into text and -2.5 into a formula (SR-12). Text goes
+    in as typed text, True/False as TRUE/FALSE, None empties the cell."""
+    if isinstance(v, bool):
+        book.set_input(s, r, c, "TRUE" if v else "FALSE")
+    elif isinstance(v, (int, float)):
+        book.set_number(s, r, c, float(v))
+    elif v is None:
+        book.set_input(s, r, c, "")
+    else:
+        book.set_input(s, r, c, v)
+
+
 def a1(r, c):
     return "%s%d" % (col_name(c), r + 1)
 

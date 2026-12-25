@@ -4,7 +4,7 @@ import re
 
 from gi.repository import Gtk
 
-from .core import col_name
+from .core import col_name, put_value
 
 FUNCS = [("Sum", "SUM"), ("Count", "COUNTA"), ("Average", "AVERAGE"), ("Max", "MAX"), ("Min", "MIN"),
          ("Product", "PRODUCT"), ("Count Numbers", "COUNT"), ("StdDev", "STDEV"), ("StdDevp", "STDEVP"),
@@ -165,12 +165,22 @@ def _apply(fn, vals, cells):
     return math.sqrt(v) if fn.startswith("STDEV") else v
 
 
+def _put_label(b, s, r, c, v, key):
+    """A Consolidate label: a number as the number, text as it was."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        put_value(b, s, r, c, v)
+    else:
+        b.set_input(s, r, c, str(key))
+
+
 def consolidate_ranges(win, refs, fn, top, left, links, dest_sheet, at):
     """Consolidate the (sheet, rect) references at `at` on dest_sheet. Returns the output rect."""
     b = win.book
 
     def label(v):
         return "" if v is None else str(v).strip()
+    # a label goes back out as the value it was (a number stays a number: SR-12)
+    shown = {}
     # (row key, col key) -> [(sheet, r, c, value)]
     acc = {}
     row_keys, col_keys = [], []
@@ -183,15 +193,19 @@ def consolidate_ranges(win, refs, fn, top, left, links, dest_sheet, at):
         dr0 = r1 + (1 if top else 0)
         dc0 = c1 + (1 if left else 0)
         for r in range(dr0, r2 + 1):
-            rk = label(b.value(s, r, c1)) if left else r - dr0
+            rv = b.value(s, r, c1) if left else None
+            rk = label(rv) if left else r - dr0
             if left and rk == "":
                 continue
+            shown.setdefault(("row", rk), rv)
             if rk not in row_keys:
                 row_keys.append(rk)
             for c in range(dc0, c2 + 1):
-                ck = label(b.value(s, r1, c)) if top else c - dc0
+                cv = b.value(s, r1, c) if top else None
+                ck = label(cv) if top else c - dc0
                 if top and ck == "":
                     continue
+                shown.setdefault(("col", ck), cv)
                 if ck not in col_keys:
                     col_keys.append(ck)
                 acc.setdefault((rk, ck), []).append((s, r, c, b.value(s, r, c)))
@@ -202,10 +216,10 @@ def consolidate_ranges(win, refs, fn, top, left, links, dest_sheet, at):
     try:
         if top:
             for j, ck in enumerate(col_keys):
-                b.set_input(dest_sheet, ar, ocol + j, str(ck))
+                _put_label(b, dest_sheet, ar, ocol + j, shown.get(("col", ck)), ck)
         if left:
             for i, rk in enumerate(row_keys):
-                b.set_input(dest_sheet, orow + i, ac, str(rk))
+                _put_label(b, dest_sheet, orow + i, ac, shown.get(("row", rk)), rk)
         for i, rk in enumerate(row_keys):
             for j, ck in enumerate(col_keys):
                 items = acc.get((rk, ck), [])
@@ -219,7 +233,7 @@ def consolidate_ranges(win, refs, fn, top, left, links, dest_sheet, at):
                 if v is None:
                     b.set_input(dest_sheet, orow + i, ocol + j, "#DIV/0!" if fn in ("AVERAGE", "STDEV", "VAR", "STDEVP", "VARP") else "")
                 else:
-                    b.set_input(dest_sheet, orow + i, ocol + j, "%.15g" % v)
+                    put_value(b, dest_sheet, orow + i, ocol + j, v)
     finally:
         b.end_group()
     return (ar, ac, orow + len(row_keys) - 1, ocol + len(col_keys) - 1)

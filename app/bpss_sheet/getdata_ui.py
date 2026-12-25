@@ -379,7 +379,14 @@ def _write(win, s, top, left, res, label):
             b.set_number_format(s, [(top + 1, left + j, top + nrows, left + j)], f)
     for i, row in enumerate(res.rows):
         for j, v in enumerate(row):
-            if v != "":
+            if v == "":
+                continue
+            n = _num(v) if res.kinds[j] == "number" else None
+            if n is not None:
+                # the query's numbers are written with a dot ("0.125"): the number itself goes
+                # in, not that text typed in the region (SR-12)
+                b.set_number(s, top + 1 + i, left + j, float(n))
+            else:
                 b.set_input(s, top + 1 + i, left + j, v[1:] if res.kinds[j] == "text" and v.startswith("'") else v)
     return (top, left, top + max(nrows, 1), left + ncols - 1)
 

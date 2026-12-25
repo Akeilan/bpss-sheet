@@ -529,7 +529,8 @@ fn abs(rc: &Rect) -> String {
 
 /// A Custom AutoFilter condition against a cell.
 pub fn custom_match(op: &str, val: &str, v: &Value, text: &str, d1904: bool) -> bool {
-    let num = crate::calc::text_to_number(val, d1904);
+    // the file's "2.5" first (SR-12: read in the region, "0.125" was 125), then as typed
+    let num = crate::locale::file_number(val).or_else(|| crate::calc::text_to_number(val, d1904));
     let cell_num = match v {
         Value::Num(n) => Some(*n),
         _ => None,

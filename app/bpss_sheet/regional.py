@@ -155,3 +155,34 @@ def time_text(t):
         h = t.hour % 12 or 12
         return "%d:%02d %s" % (h, t.minute, "AM" if t.hour < 12 else "PM")
     return "%d:%02d" % (t.hour, t.minute)
+
+
+def num_text(v):
+    """A number the program worked out, as the region writes and types it ("0,125" where the
+    decimal mark is a comma), to 15 significant digits. For showing in dialogs and labels; a
+    cell gets the number itself (core.put_value)."""
+    from .core import _c
+    return _c.num_text(float(v))
+
+
+def parse_number(text):
+    """A number typed in a dialog box: the region's form ("2,5", "1.234,5", "50%"), else the
+    program's own ("2.5"). ValueError when it is neither."""
+    from .core import _c
+    t = (text or "").strip()
+    v = _c.parse_number(t)
+    return float(t) if v is None else v
+
+
+def to_region(text):
+    """A number kept in the program's own form ("2.5") as the region shows it ("2,5"); other
+    text is left as it is."""
+    from .core import _c
+    return _c.value_to_region(text or "")
+
+
+def to_file(text):
+    """A number typed in the region's form as the file keeps it ("2,5" -> "2.5"); other text
+    is left as it is."""
+    from .core import _c
+    return _c.value_to_file(text or "")

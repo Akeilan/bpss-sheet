@@ -77,3 +77,39 @@ pub fn num_text(v: f64) -> String {
     let t = crate::numfmt::num_to_text(v);
     with(|l| if l.decimal == '.' { t } else { t.replace('.', &l.decimal.to_string()) })
 }
+
+/// A number the user typed in the region's form, as the file keeps it: "2,5" is "2.5" in the
+/// file (OOXML stores dot decimals, SR-12). Plain numbers, percentages and amounts with the
+/// currency symbol become the number they stand for; anything else (text, formulas, dates) is
+/// left as it is.
+pub fn value_to_file(t: &str) -> String {
+    let s = t.trim();
+    if s.is_empty() || s.starts_with('=') {
+        return t.to_string();
+    }
+    match crate::input::parse_plain(s) {
+        Some((v, _)) if v.is_finite() => crate::numfmt::num_to_text(v),
+        _ => t.to_string(),
+    }
+}
+
+/// A plain number as the file keeps it ("2.5"), or None.
+pub fn file_number(t: &str) -> Option<f64> {
+    let s = t.trim();
+    if s.is_empty() || !s.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | '+' | 'e' | 'E')) {
+        return None;
+    }
+    s.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+/// A number kept in the file ("2.5") as the region shows and types it ("2,5"); anything else
+/// is left as it is. The way back is value_to_file.
+pub fn value_to_region(t: &str) -> String {
+    if with(|l| l.decimal == '.') || !t.contains('.') {
+        return t.to_string();
+    }
+    match file_number(t) {
+        Some(v) => num_text(v),
+        None => t.to_string(),
+    }
+}

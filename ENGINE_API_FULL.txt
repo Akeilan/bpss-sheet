@@ -96,6 +96,9 @@ Set a column to a pixel width (100 % zoom) as dragging does.
 Type a value into a cell (constants; formulas are stored for the
 calculation engine).
 == set_iterate ($self, on, count, delta)
+== set_number ($self, sheet, row, col, v)
+Put a number the program worked out into a cell, region-neutral (never read
+as typing: SR-12).
 == set_number_format ($self, sheet, ranges, code)
 Apply a number format code to ranges.
 == set_row_height ($self, sheet, r1, r2, pt)
@@ -125,8 +128,16 @@ None
 None
 == function_names ()
 Every worksheet function the engine knows.
+== num_text (v)
+A number as the region types it, to 15 significant digits.
+== parse_number (text)
+A number typed in the region's form ("2,5", "1.234,5", "50%"), or None.
 == parse_ref (s)
 Parse "A1", "B2:C5", "A:C", "3:5".
+== value_to_file (text)
+A typed number as the file keeps it ("2,5" -> "2.5"); other text unchanged.
+== value_to_region (text)
+A number kept in the file ("2.5") as the region shows it ("2,5").
 == ref_spans (text)
 References in formula text, for colouring: (start, end, sheet name or
 None, r1, c1, r2, c2) with character offsets.

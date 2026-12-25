@@ -394,7 +394,12 @@ impl Book {
         self.begin_group(&format!("Show Scenario {}", sc.name), s);
         let mut res = Ok(());
         for ((r, c), v) in &sc.cells {
-            if let Err(e) = self.set_input(s, *r, *c, v) {
+            // the file keeps numbers with a dot; older copies may hold the region's own form
+            let done = match crate::locale::file_number(v) {
+                Some(n) => self.set_number(s, *r, *c, n),
+                None => self.set_input(s, *r, *c, v),
+            };
+            if let Err(e) = done {
                 res = Err(e);
                 break;
             }
@@ -415,9 +420,9 @@ impl Book {
 }
 
 fn typed(v: &str) -> Value {
-    match v.trim().parse::<f64>() {
-        Ok(x) => Value::num(x),
-        Err(_) => match v {
+    match crate::locale::file_number(v).or_else(|| crate::input::parse_plain(v).map(|x| x.0)) {
+        Some(x) => Value::num(x),
+        None => match v {
             "TRUE" => Value::Bool(true),
             "FALSE" => Value::Bool(false),
             _ => Value::Str(Rc::from(v)),

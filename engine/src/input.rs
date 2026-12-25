@@ -41,7 +41,7 @@ fn current_year() -> i64 {
 
 /// A plain number with optional thousands separators (grouped correctly), sign,
 /// parentheses, currency sign, percent and exponent. Returns (value, format to apply).
-fn parse_plain(s: &str) -> Option<(f64, Option<String>)> {
+pub(crate) fn parse_plain(s: &str) -> Option<(f64, Option<String>)> {
     let mut t = s.trim().to_string();
     if t.is_empty() {
         return None;

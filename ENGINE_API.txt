@@ -69,6 +69,7 @@ class Book:
     set_default_col_width($self, sheet, chars)
     set_input($self, sheet, row, col, text)  # Type a value into a cell (constants; formulas are stored for the
     set_iterate($self, on, count, delta)
+    set_number($self, sheet, row, col, v)  # Put a number the program worked out into a cell, region-neutral (SR-12).
     set_number_format($self, sheet, ranges, code)  # Apply a number format code to ranges.
     set_row_height($self, sheet, r1, r2, pt)
     set_row_px($self, sheet, r1, r2, px)
@@ -91,5 +92,9 @@ check_formula(text)  # None if formula text (without '=') parses, else a message
 col_name(c)
 format_number(v, code)
 function_names()  # Every worksheet function the engine knows.
+num_text(v)  # A number as the region types it ("0,125" with a decimal comma).
+parse_number(text)  # A number typed in the region's form, or None (no dates).
 parse_ref(s)  # Parse "A1", "B2:C5", "A:C", "3:5".
+value_to_file(text)  # A typed number as the file keeps it ("2,5" -> "2.5").
+value_to_region(text)  # A file number as the region shows it ("2.5" -> "2,5").
 ref_spans(text)  # References in formula text, for colouring: (start, end, sheet name or

@@ -851,6 +851,11 @@ impl PyBook {
         self.sheet(s)?;
         self.b.set_input(s, row, col, text).map_err(verr)
     }
+    /// Put a number the program worked out into a cell, region-neutral (never read as typing).
+    fn set_number(&mut self, s: usize, row: u32, col: u32, v: f64) -> PyResult<()> {
+        self.sheet(s)?;
+        self.b.set_number(s, row, col, v).map_err(verr)
+    }
     fn set_array_formula(&mut self, s: usize, rg: R4, text: &str) -> PyResult<()> {
         self.sheet(s)?;
         self.b.set_array_formula(s, rect(rg), text).map_err(verr)
@@ -1082,7 +1087,8 @@ impl PyBook {
                     f.set_item("blank", *blank)?;
                 }
                 crate::book_data::FilterKind::Custom { and, conds } => {
-                    f.set_item("custom", conds.clone())?;
+                    // dot decimals in the file, the region's in the dialog (SR-12)
+                    f.set_item("custom", conds.iter().map(|(o, v)| (o.clone(), crate::locale::value_to_region(v))).collect::<Vec<_>>())?;
                     f.set_item("and", *and)?;
                 }
                 crate::book_data::FilterKind::Top10 { top, percent, val } => {
@@ -1118,6 +1124,7 @@ impl PyBook {
                 if let Some(v) = get::<Vec<String>>(d, "values") {
                     Some(crate::book_data::FilterKind::Values { values: v, blank: get(d, "blank").unwrap_or(false) })
                 } else if let Some(c) = get::<Vec<(String, String)>>(d, "custom") {
+                    let c = c.into_iter().map(|(o, v)| (o, crate::locale::value_to_file(&v))).collect();
                     Some(crate::book_data::FilterKind::Custom { and: get(d, "and").unwrap_or(true), conds: c })
                 } else if let Some((top, percent, val)) = get::<(bool, bool, f64)>(d, "top10") {
                     Some(crate::book_data::FilterKind::Top10 { top, percent, val })
@@ -2428,7 +2435,8 @@ impl PyBook {
             d.set_item("user", &sc.user)?;
             d.set_item("locked", sc.locked)?;
             d.set_item("hidden", sc.hidden)?;
-            d.set_item("cells", sc.cells.iter().map(|((r, c), v)| (*r, *c, v.clone())).collect::<Vec<_>>())?;
+            // the file keeps "0.5"; the dialogs show and take the region's "0,5" (SR-12)
+            d.set_item("cells", sc.cells.iter().map(|((r, c), v)| (*r, *c, crate::locale::value_to_region(v))).collect::<Vec<_>>())?;
             out.push(d);
         }
         Ok(out)
@@ -2445,7 +2453,7 @@ impl PyBook {
                 user: get(&d, "user").unwrap_or_default(),
                 locked: get(&d, "locked").unwrap_or(true),
                 hidden: get(&d, "hidden").unwrap_or(false),
-                cells: cells.into_iter().map(|(r, c, x)| ((r, c), x)).collect(),
+                cells: cells.into_iter().map(|(r, c, x)| ((r, c), crate::locale::value_to_file(&x))).collect(),
             });
         }
         self.b.set_scenarios(s, &v, label).map_err(verr)
@@ -3001,6 +3009,30 @@ fn get_locale() -> (String, String, String, String, String) {
     (l.decimal.to_string(), l.group.to_string(), o.to_string(), l.short_date, l.currency)
 }
 
+/// A number typed in the region's form ("2,5", "1.234,5", "50%", "€ 3"), or None. Dates and
+/// times are not numbers here.
+#[pyfunction]
+fn parse_number(text: &str) -> Option<f64> {
+    crate::input::parse_plain(text).map(|x| x.0).filter(|v| v.is_finite())
+}
+
+/// A number as the region types it, to 15 significant digits ("0,125" in the Netherlands).
+#[pyfunction]
+fn num_text(v: f64) -> String {
+    crate::locale::num_text(v)
+}
+
+/// A typed value as the file keeps it ("2,5" -> "2.5") and back (SR-12).
+#[pyfunction]
+fn value_to_file(text: &str) -> String {
+    crate::locale::value_to_file(text)
+}
+
+#[pyfunction]
+fn value_to_region(text: &str) -> String {
+    crate::locale::value_to_region(text)
+}
+
 #[pyfunction]
 fn function_names() -> Vec<&'static str> {
     crate::fns::names()
@@ -3027,6 +3059,10 @@ fn bpss_sheet_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(function_names, m)?)?;
     m.add_function(wrap_pyfunction!(set_locale, m)?)?;
     m.add_function(wrap_pyfunction!(get_locale, m)?)?;
+    m.add_function(wrap_pyfunction!(parse_number, m)?)?;
+    m.add_function(wrap_pyfunction!(num_text, m)?)?;
+    m.add_function(wrap_pyfunction!(value_to_file, m)?)?;
+    m.add_function(wrap_pyfunction!(value_to_region, m)?)?;
     m.add_function(wrap_pyfunction!(parse_ref, m)?)?;
     m.add_function(wrap_pyfunction!(ref_spans, m)?)?;
     m.add("MAX_ROWS", MAX_ROWS)?;

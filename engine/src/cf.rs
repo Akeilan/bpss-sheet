@@ -1000,6 +1000,11 @@ pub fn value_formula(t: &str) -> String {
     if let Some(f) = t.strip_prefix('=') {
         return f.trim().to_string();
     }
+    // "2,5" typed in a decimal-comma region is the number 2.5, not the text "2,5", and the
+    // formula keeps it with a dot (SR-12); a plain "2.5" is still a number everywhere
+    if let Some((v, _)) = crate::input::parse_plain(t).filter(|x| x.0.is_finite()) {
+        return crate::numfmt::num_to_text(v);
+    }
     if t.parse::<f64>().is_ok() {
         return t.to_string();
     }
@@ -1152,7 +1157,8 @@ impl Book {
         let cfvo = |t: &str, v: &str, gte: bool| -> String {
             let mut s = format!("<cfvo type=\"{}\"", t);
             if !matches!(t, "min" | "max") {
-                s.push_str(&format!(" val=\"{}\"", xml::escape_attr(v.trim_start_matches('='))));
+                // a typed number goes in with a dot, whatever the region (SR-12)
+                s.push_str(&format!(" val=\"{}\"", xml::escape_attr(&crate::locale::value_to_file(v).trim_start_matches('='))));
             }
             if !gte {
                 s.push_str(" gte=\"0\"");

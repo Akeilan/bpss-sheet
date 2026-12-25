@@ -378,9 +378,9 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         for j in text_cols:
             book.set_number_format(0, [(0, j, max(len(cells), 1) - 1, j)], "@")
         for i, row in enumerate(cells[:MAX_ROWS]):
-            for j, (t, _f) in enumerate(row[:MAX_COLS]):
+            for j, (t, f) in enumerate(row[:MAX_COLS]):
                 if t != "":
-                    book.set_input(0, i, j, t)
+                    text_ui.put_cell(book, 0, i, j, t, f)
         book.mark_saved()
         return book
 

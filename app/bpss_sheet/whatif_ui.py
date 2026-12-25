@@ -10,8 +10,8 @@ import re
 
 from gi.repository import Gtk
 
-from . import APP_NAME
-from .core import a1
+from . import APP_NAME, regional
+from .core import a1, put_value
 
 REF = re.compile(r"^\s*=?\s*(?:(?:'[^']+'|[A-Za-z0-9_.]+)!)?\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?\s*$")
 
@@ -87,8 +87,10 @@ def _sel_ref(win):
 
 
 def _num_text(v):
+    """A number for a dialog box or label, as the region writes it ("0,125"). Never for a
+    cell (put_value) or a formula ("%.15g"): SR-12."""
     if isinstance(v, float):
-        return ("%.15g" % v)
+        return regional.num_text(v)
     return str(v)
 
 
@@ -113,7 +115,7 @@ class GoalSeekDialog:
         if t is None or (t[0], t[1]) != (t[2], t[3]):
             return "Reference must be to a single cell."
         try:
-            goal = float(self.to_value.get_text())
+            goal = regional.parse_number(self.to_value.get_text())
         except ValueError:
             return "Invalid value."
         ch = parse_ref(self.changing.get_text())
@@ -155,7 +157,7 @@ class GoalSeekStatus:
     def keep(self):
         t, ch, x, val, found, goal = self.result
         w = self.win
-        w.book.set_input(w.grid.sheet, ch[0], ch[1], _num_text(x))
+        put_value(w.book, w.grid.sheet, ch[0], ch[1], x)
         w.grid.refresh()
         w.update_title()
 
@@ -569,7 +571,7 @@ def make_summary(win, s, results):
     vals = b.scenario_results(s, results) if results else [[] for _ in lst]
     with b.group("Scenario Summary"):
         ns = b.insert_sheet(s, "Scenario Summary")
-        put = lambda r, c, v: b.set_input(ns, r, c, v if isinstance(v, str) else _num_text(v))  # noqa: E731
+        put = lambda r, c, v: put_value(b, ns, r, c, v)  # noqa: E731
         put(1, 1, "Scenario Summary")
         put(2, 3, "Current Values:")
         for k, sc in enumerate(lst):
@@ -637,7 +639,7 @@ def make_pivot_report(win, s, results):
         for i, sc in enumerate(lst):
             b.set_input(ds, i + 1, 0, sc["name"] if not re.match(r"^[-+=\d]", sc["name"]) else "'" + sc["name"])
             for j, v in enumerate(vals[i]):
-                b.set_input(ds, i + 1, j + 1, v if isinstance(v, str) and v.startswith("#") else ("'" + v if isinstance(v, str) else _num_text(v)))
+                put_value(b, ds, i + 1, j + 1, v if isinstance(v, str) and v.startswith("#") else ("'" + v if isinstance(v, str) else v))
         rname, k = "Scenario Pivot Table", 1
         while b.check_sheet_name(rname, None):
             k += 1
@@ -683,7 +685,7 @@ class ConstraintDialog:
         for r in RELS:
             self.rel.append(r, r)
         self.rel.set_active_id(c[1] if c else "<=")
-        self.rhs = _entry("constraint", c[2] if c else "")
+        self.rhs = _entry("constraint", regional.to_region(c[2]) if c else "")
         self.rel.connect("changed", lambda *_: self._sync())
         g.attach(Gtk.Label(label="Cell Reference:", xalign=0), 0, 0, 1, 1)
         g.attach(Gtk.Label(label="Constraint:", xalign=0), 2, 0, 1, 1)
@@ -713,7 +715,8 @@ class ConstraintDialog:
         if not rhs:
             return "Constraint must be a number, a simple reference, or a formula with a numeric value."
         try:
-            float(rhs)
+            # typed in the region's form ("2,5"); the model keeps the program's own ("2.5")
+            rhs = "%.15g" % regional.parse_number(rhs)
         except ValueError:
             if parse_ref(rhs) is None:
                 return "Constraint must be a number, a simple reference, or a formula with a numeric value."
@@ -799,7 +802,7 @@ class SolverDialog:
     def _fill(self):
         self.store.clear()
         for lhs, rel, rhs in sorted(self.constraints, key=lambda x: (x[0], x[1])):
-            self.store.append(["%s %s %s" % (abs_ref(lhs), rel, {"int": "integer", "bin": "binary", "dif": "AllDifferent"}.get(rel, rhs))])
+            self.store.append(["%s %s %s" % (abs_ref(lhs), rel, {"int": "integer", "bin": "binary", "dif": "AllDifferent"}.get(rel, regional.to_region(rhs)))])
 
     def _sorted(self):
         return sorted(self.constraints, key=lambda x: (x[0], x[1]))
@@ -877,8 +880,8 @@ class SolverDialog:
         d.show_all()
         if d.run() == Gtk.ResponseType.OK:
             try:
-                m["precision"] = float(prec.get_text())
-                m["int_gap"] = float(gap.get_text())
+                m["precision"] = regional.parse_number(prec.get_text())
+                m["int_gap"] = regional.parse_number(gap.get_text())
                 m["max_iter"] = int(it.get_text())
             except ValueError:
                 self.win.dialogs.message("Enter numbers for the options.", "Solver")
@@ -898,7 +901,7 @@ class SolverDialog:
         m["goal"] = "max" if self.r_max.get_active() else "min" if self.r_min.get_active() else "value"
         if m["goal"] == "value":
             try:
-                m["value"] = float(self.value.get_text())
+                m["value"] = regional.parse_number(self.value.get_text())
             except ValueError:
                 return "Value Of must be a number."
         refs = parse_refs(self.vars.get_text())
@@ -961,7 +964,7 @@ class SolverResults:
         if ok and self.keep.get_active() and res["found"]:
             with w.book.group("Solver"):
                 for (r, c), v in zip(res["cells"], res["x"]):
-                    w.book.set_input(s, r, c, _num_text(round(v, 12)))
+                    put_value(w.book, s, r, c, round(v, 12))
             w.grid.refresh()
             w.update_title()
         if ok and self.answer.get_active() and res["found"]:
@@ -981,7 +984,7 @@ def answer_report(win, s, res):
     with b.group("Answer Report"):
         ns = b.insert_sheet(s, name)
         src = s + 1
-        put = lambda r, c, v: b.set_input(ns, r, c, v if isinstance(v, str) else _num_text(v))  # noqa: E731
+        put = lambda r, c, v: put_value(b, ns, r, c, v)  # noqa: E731
         put(0, 0, "%s Answer Report" % APP_NAME)
         put(1, 0, "Worksheet: [%s]%s" % (win.doc_name(), sheet))
         put(2, 0, "Report Created: %s" % datetime.datetime.now().strftime("%m/%d/%Y %I:%M:%S %p"))
@@ -1147,8 +1150,8 @@ class ForecastDialog:
         if tl is None or vl is None or tl[2] - tl[0] != vl[2] - vl[0] or tl[1] != tl[3] or vl[1] != vl[3]:
             return "The timeline range and the values range must be the same size."
         try:
-            end = float(self.end.get_text())
-            start = float(self.start.get_text())
+            end = regional.parse_number(self.end.get_text())
+            start = regional.parse_number(self.start.get_text())
         except ValueError:
             return "Enter a forecast end (a number or a date in the timeline's terms)."
         ts = [b.value(s, r, tl[1]) for r in range(tl[0], tl[2] + 1)]
@@ -1172,7 +1175,7 @@ class ForecastDialog:
         with b.group("Forecast Sheet"):
             # the forecast sheet goes in before the data's sheet, as in the desktop spreadsheet
             ns = b.insert_sheet(s, None)
-            put = lambda r, c, v: b.set_input(ns, r, c, v if isinstance(v, str) else _num_text(v))  # noqa: E731
+            put = lambda r, c, v: put_value(b, ns, r, c, v)  # noqa: E731
             heads = [self.time_header, self.header, "Forecast(%s)" % self.header]
             if conf is not None:
                 heads += ["Lower Confidence Bound(%s)" % self.header, "Upper Confidence Bound(%s)" % self.header]
@@ -1196,7 +1199,7 @@ class ForecastDialog:
                 put(row, 0, t)
                 put(row, 2, "=FORECAST.ETS(A%d,%s,%s%s)" % (row + 1, vref, tref, opts))
                 if conf is not None:
-                    ci = "FORECAST.ETS.CONFINT(A%d,%s,%s,%s%s)" % (row + 1, vref, tref, _num_text(conf), opts)
+                    ci = "FORECAST.ETS.CONFINT(A%d,%s,%s,%s%s)" % (row + 1, vref, tref, "%.15g" % conf, opts)
                     put(row, 3, "=C%d-%s" % (row + 1, ci))
                     put(row, 4, "=C%d+%s" % (row + 1, ci))
                 row += 1

@@ -6,7 +6,7 @@ import re
 from gi.repository import Gtk
 
 from . import analysis as A
-from .core import a1
+from .core import a1, put_value
 
 REF = re.compile(r"^\s*=?\s*(?:('(?:[^']|'')+'|[^!:]+)!)?\$?([A-Za-z]{1,3})\$?(\d+)(?::\$?([A-Za-z]{1,3})\$?(\d+))?\s*$")
 
@@ -165,7 +165,12 @@ def write(win, table, out, title):
         for i, row in enumerate(table):
             for j, v in enumerate(row):
                 t = _cell_text(v)
-                if t is not None:
+                if t is None:
+                    continue
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and not t.startswith("#"):
+                    # the number itself, not "%.15g" typed in the region (SR-12)
+                    put_value(b, s, r0 + i, c0 + j, v)
+                else:
                     b.set_input(s, r0 + i, c0 + j, t)
     if kind == "sheet":
         win._after_structure(s)

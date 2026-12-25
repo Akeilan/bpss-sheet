@@ -3,7 +3,7 @@ an entry is stored, the in-cell drop-down list, the input message box, and the c
 round invalid data."""
 from gi.repository import Gdk, Gtk, Pango
 
-from . import APP_NAME
+from . import APP_NAME, regional
 from .core import MAX_ROWS
 
 ALLOW = [("Any value", "none"), ("Whole number", "whole"), ("Decimal", "decimal"), ("List", "list"),
@@ -171,14 +171,18 @@ class ValidationDialog(Gtk.Dialog):
         self._touched = True
 
     def _show_bound(self, kind, f):
-        """A stored number shown as the date or time it stands for."""
-        if not f or kind not in ("date", "time"):
+        """A stored bound as it is typed: a date or time as one, a number in the region's
+        form. The file keeps "2.5"; where the decimal mark is a comma the box shows "2,5", so
+        OK without a change doesn't read "2.5" in the region and store 25 (SR-12)."""
+        if not f or kind not in ("date", "time", "whole", "decimal", "textLength"):
             return f or ""
         try:
             n = float(f)
         except ValueError:
             return "=" + f if not f.startswith("=") else f
-        return self.win.book.format_number(n, DATE_CODE if kind == "date" else TIME_CODE)
+        if kind in ("date", "time"):
+            return self.win.book.format_number(n, DATE_CODE if kind == "date" else TIME_CODE)
+        return regional.to_region(f)
 
     def kind(self):
         return ALLOW[max(self.allow.get_active(), 0)][1]

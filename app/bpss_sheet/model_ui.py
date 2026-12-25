@@ -147,8 +147,10 @@ def build(win, fact):
                 continue
             if isinstance(v, bool):
                 t = "TRUE" if v else "FALSE"
-            elif isinstance(v, float):
-                t = "%.15g" % v
+            elif isinstance(v, (int, float)):
+                # the number itself, not "%.15g" typed in the region (SR-12)
+                b.set_number(s, r, c, float(v))
+                continue
             else:
                 t = str(v)
                 if t[:1] in "=+-@" or (t[:1].isdigit() and not isinstance(v, (int, float))):
