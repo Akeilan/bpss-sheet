@@ -320,6 +320,8 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         self._after_load()
 
     def load(self, path, as_new=False):
+        """Open path in this window. True when it opened; False when it couldn't or the
+        password prompt was cancelled (SR-40: callers keep what they were opening)."""
         ext = os.path.splitext(path)[1].lower()
         from . import encryption
         password = None
@@ -331,7 +333,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
                 if res is None:
                     if self.book is None:
                         self.new_book()
-                    return
+                    return False
                 book, password = res
                 if ext in NATIVE:
                     self.imported_from = None
@@ -349,7 +351,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
                 if book is None:
                     if self.book is None:
                         self.new_book()
-                    return
+                    return False
                 self.imported_from = os.path.abspath(path)
                 self.path = None
             elif ext in (".csv", ".tsv"):
@@ -367,7 +369,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
             self.dialogs.message("%s can't open '%s'.\n\n%s" % (APP_NAME, os.path.basename(path), e))
             if self.book is None:
                 self.new_book()
-            return
+            return False
         self.book = self._wrap(book)
         self.book.open_password = password
         self.save_kind = None
@@ -378,11 +380,12 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
             self.save_kind = "xlsm" if ext == ".xltm" else "xlsx"
             self.untitled = os.path.splitext(os.path.basename(path))[0] + "1"
             self._after_load()
-            return
+            return True
         if self.path is None:
             self.untitled = os.path.splitext(os.path.basename(path))[0]
         self.app.add_recent(path)
         self._after_load()
+        return True
 
     def _open_encrypted(self, path, data):
         """(book, password) for a workbook with a password to open, or None when cancelled."""

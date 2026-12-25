@@ -88,6 +88,8 @@ class SheetTabs(Gtk.Paned):
     def _scroll_to(self, b):
         a = b.get_allocation()
         adj = self.scroll.get_hadjustment()
+        if adj is None:
+            return False        # the window was closed before this ran
         if a.x < adj.get_value() or a.x + a.width > adj.get_value() + adj.get_page_size():
             adj.set_value(max(0, a.x - 8))
         return False

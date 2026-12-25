@@ -832,6 +832,34 @@ check("S6-06: recovering opens it unsaved, named (Recovered)", w2.book.display(0
       and "(Recovered)" in w2.untitled and w2.book.modified, (w2.untitled, w2.path))
 w2.book.mark_saved()
 w2.destroy()
+# SR-40: a copy with a password to open: cancelling the prompt keeps it, to be offered again
+win.book.set_input(0, 2, 0, "secret work")
+win.book.open_password = "pw40"
+p40 = ar.save(win)
+win.book.open_password = None
+meta40 = _json.load(open(p40 + ".json"))
+meta40["pid"] = 999998
+_json.dump(meta40, open(p40 + ".json", "w"))
+_ask = win.app.windows[0].dialogs.__class__.ask_password
+nwin = len(win.app.windows)
+win.app.windows[0].dialogs.__class__.ask_password = lambda self, *a, **k: None
+w40 = autorecover.recover(win.app, p40, meta40)
+pump(0.2)
+check("SR-40: cancelling the password prompt opens nothing", w40 is None and len(win.app.windows) == nwin, (w40, len(win.app.windows)))
+check("SR-40: and keeps the recovery copy", os.path.exists(p40) and os.path.exists(p40 + ".json"))
+check("SR-40: which is offered again", any(x[0] == p40 for x in autorecover.AutoRecover.left_behind()))
+win.app.windows[0].dialogs.__class__.ask_password = lambda self, *a, **k: "pw40"
+w40 = autorecover.recover(win.app, p40, meta40)
+pump(0.2)
+win.app.windows[0].dialogs.__class__.ask_password = _ask
+check("SR-40: with the password it opens", w40 is not None and w40.book.display(0, 2, 0) == "secret work",
+      w40 and w40.book.display(0, 2, 0))
+check("SR-40: and only then is the copy removed", not os.path.exists(p40) and not os.path.exists(p40 + ".json"))
+if w40 is not None:
+    w40.book.mark_saved()
+    w40.destroy()
+    if w40 in win.app.windows:
+        win.app.windows.remove(w40)
 win.book.set_input(0, 1, 0, "more")
 p2 = ar.save(win)
 win.save_to(os.path.join(TMP, "saved.xlsx"))

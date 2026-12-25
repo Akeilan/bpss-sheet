@@ -112,9 +112,15 @@ class AutoRecover:
 
 
 def recover(app, path, meta):
-    """Open a recovered copy as an unsaved workbook ("Name (Recovered)")."""
+    """Open a recovered copy as an unsaved workbook ("Name (Recovered)"). None when it didn't
+    open (its password prompt was cancelled, or it couldn't be read): the copy is kept, to be
+    offered again (SR-40)."""
     win = app.new_window()
-    win.load(path)
+    if not win.load(path):
+        if win in app.windows:
+            app.windows.remove(win)
+        win.destroy()
+        return None
     win.path = None
     win.imported_from = None
     win.untitled = "%s (Recovered)" % os.path.splitext(meta.get("name") or "Book")[0]
@@ -150,8 +156,10 @@ def offer(app, parent):
         b = Gtk.Button(label="Open")
 
         def go(btn, p=path, m=meta, rw=row):
-            opened.append(recover(app, p, m))
-            rw.set_sensitive(False)
+            w = recover(app, p, m)
+            if w is not None:
+                opened.append(w)
+                rw.set_sensitive(False)
         b.connect("clicked", go)
         row.pack_start(b, False, False, 0)
         box.pack_start(row, False, False, 0)
