@@ -165,7 +165,12 @@ fn parse_date(s: &str, d1904: bool) -> Option<(f64, &'static str)> {
     let t = s.trim();
     // numeric with / or -
     let order = crate::locale::with(|l| l.date_order);
-    let point_dates = crate::locale::with(|l| l.decimal != '.') && t.matches('.').count() == 2;
+    // "1.2.2026" in a region with a decimal comma; only with a four-digit year, so version
+    // numbers ("1.2.3", "2.6.10") stay text
+    let point_dates = crate::locale::with(|l| l.decimal != '.') && t.matches('.').count() == 2 && {
+        let p: Vec<&str> = t.split('.').map(|x| x.trim()).collect();
+        p[0].len() == 4 || p[2].len() == 4
+    };
     let sep = if t.contains('/') { Some('/') } else if t.contains('-') && !t.starts_with('-') { Some('-') } else if point_dates { Some('.') } else { None };
     if let Some(sep) = sep {
         let parts: Vec<&str> = t.split(sep).map(|x| x.trim()).collect();
@@ -255,10 +260,21 @@ fn parse_date(s: &str, d1904: bool) -> Option<(f64, &'static str)> {
 fn parse_time(s: &str) -> Option<(f64, &'static str)> {
     let t = s.trim();
     let lower = t.to_lowercase();
-    let (body, ampm) = if let Some(x) = lower.strip_suffix("pm").or_else(|| lower.strip_suffix("p")) {
-        (x.trim().to_string(), Some(true))
-    } else if let Some(x) = lower.strip_suffix("am").or_else(|| lower.strip_suffix("a")) {
-        (x.trim().to_string(), Some(false))
+    // As the original reads them: "3 PM", "3 p", "1:30PM" are times; a bare a/p needs a space
+    // before it and am/pm with no space needs a colon, so "3a", "12p", "3pm" stay text.
+    let suffix = |full: &str, short: &str| -> Option<String> {
+        if let Some(x) = lower.strip_suffix(full) {
+            if x.ends_with(char::is_whitespace) || x.contains(':') {
+                return Some(x.trim().to_string());
+            }
+            return None;
+        }
+        lower.strip_suffix(short).filter(|x| x.ends_with(char::is_whitespace)).map(|x| x.trim().to_string())
+    };
+    let (body, ampm) = if let Some(x) = suffix("pm", "p") {
+        (x, Some(true))
+    } else if let Some(x) = suffix("am", "a") {
+        (x, Some(false))
     } else {
         (lower.clone(), None)
     };
@@ -421,7 +437,8 @@ pub fn edit_text(v: f64, fmt: &crate::numfmt::Format, code: &str, d1904: bool) -
             if has_time && v < 1.0 {
                 return crate::numfmt::get(tm).number(v, d1904, 20).text;
             }
-            if has_time {
+            if has_time || v.fract() != 0.0 {
+                // a date shown without its time still edits with it, so typing it back keeps it
                 return crate::numfmt::get(dt).number(v, d1904, 20).text;
             }
             return crate::numfmt::get("m/d/yyyy").number(v, d1904, 20).text;
