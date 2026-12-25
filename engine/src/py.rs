@@ -8,6 +8,8 @@ use crate::value::Value;
 use crate::view::{HitPart, ViewParams};
 use pyo3::exceptions::{PyIOError, PyIndexError, PyValueError};
 use pyo3::prelude::*;
+use pyo3::conversion::FromPyObjectOwned;
+use pyo3::IntoPyObjectExt;
 use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
 
 type R4 = (u32, u32, u32, u32);
@@ -28,18 +30,18 @@ fn tup(r: &Rect) -> R4 {
     (r.r1, r.c1, r.r2, r.c2)
 }
 
-pub fn py_value(py: Python<'_>, v: &Value) -> PyObject {
+pub fn py_value<'py>(py: Python<'py>, v: &Value) -> PyResult<Bound<'py, PyAny>> {
     match v {
-        Value::Empty => py.None(),
-        Value::Num(n) => n.into_py(py),
-        Value::Str(s) => (&**s).into_py(py),
-        Value::Bool(b) => b.into_py(py),
-        Value::Err(e) => ("error", e.text()).into_py(py),
+        Value::Empty => Ok(py.None().into_bound(py)),
+        Value::Num(n) => n.into_bound_py_any(py),
+        Value::Str(s) => (&**s).into_bound_py_any(py),
+        Value::Bool(b) => b.into_bound_py_any(py),
+        Value::Err(e) => ("error", e.text()).into_bound_py_any(py),
         Value::Arr(a) => py_value(py, a.data.first().unwrap_or(&Value::Empty)),
     }
 }
 
-fn get<'py, T: FromPyObject<'py>>(d: &Bound<'py, PyDict>, k: &str) -> Option<T> {
+fn get<'py, T: FromPyObjectOwned<'py>>(d: &Bound<'py, PyDict>, k: &str) -> Option<T> {
     d.get_item(k).ok().flatten().filter(|v| !v.is_none()).and_then(|v| v.extract::<T>().ok())
 }
 
@@ -99,7 +101,7 @@ fn view_params(d: &Bound<'_, PyDict>) -> ViewParams {
 }
 
 fn dv_dict<'py>(py: Python<'py>, x: &crate::validation::DvRule) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item("kind", &x.kind)?;
     d.set_item("op", &x.op)?;
     d.set_item("allow_blank", x.allow_blank)?;
@@ -130,7 +132,7 @@ fn cairo_ptr(cr: &Bound<'_, PyAny>) -> PyResult<*mut crate::ffi::cairo_t> {
 }
 
 fn spec_dict<'py>(py: Python<'py>, sp: &crate::book_chart::ChartSpec) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item("kind", &sp.kind)?;
     d.set_item("title_mode", &sp.title_mode)?;
     d.set_item("title", &sp.title)?;
@@ -142,7 +144,7 @@ fn spec_dict<'py>(py: Python<'py>, sp: &crate::book_chart::ChartSpec) -> PyResul
     d.set_item("palette", sp.palette)?;
     let mut list = Vec::new();
     for s in &sp.series {
-        let e = PyDict::new_bound(py);
+        let e = PyDict::new(py);
         e.set_item("name", &s.name)?;
         e.set_item("cat", &s.cat)?;
         e.set_item("val", &s.val)?;
@@ -158,16 +160,16 @@ fn spec_dict<'py>(py: Python<'py>, sp: &crate::book_chart::ChartSpec) -> PyResul
 
 fn pivot_dict<'py>(py: Python<'py>, p: &crate::pivot::Pivot) -> PyResult<Bound<'py, PyDict>> {
     use crate::pivot::{Layout, Subtotals};
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item("name", &p.name)?;
     d.set_item("source_sheet", &p.source_sheet)?;
     d.set_item("source", tup(&p.source))?;
     d.set_item("source_table", p.source_table.clone())?;
     d.set_item("sheet", p.sheet)?;
     d.set_item("at", p.at)?;
-    let fields = pyo3::types::PyList::empty_bound(py);
+    let fields = pyo3::types::PyList::empty(py);
     for f in &p.fields {
-        let fd = PyDict::new_bound(py);
+        let fd = PyDict::new(py);
         fd.set_item("name", &f.name)?;
         let mut h: Vec<String> = f.hidden.iter().cloned().collect();
         h.sort();
@@ -180,9 +182,9 @@ fn pivot_dict<'py>(py: Python<'py>, p: &crate::pivot::Pivot) -> PyResult<Bound<'
     d.set_item("rows", p.rows.clone())?;
     d.set_item("cols", p.cols.clone())?;
     d.set_item("pages", p.pages.clone())?;
-    let vals = pyo3::types::PyList::empty_bound(py);
+    let vals = pyo3::types::PyList::empty(py);
     for v in &p.values {
-        let vd = PyDict::new_bound(py);
+        let vd = PyDict::new(py);
         vd.set_item("field", v.field)?;
         vd.set_item("agg", v.agg.code())?;
         vd.set_item("name", &v.name)?;
@@ -210,10 +212,10 @@ fn dict_into_pivot(d: &Bound<'_, PyDict>, p: &mut crate::pivot::Pivot) -> PyResu
     use crate::pivot::{Agg, DataField, Layout, ShowAs, Subtotals};
     if let Some(x) = get::<String>(d, "name") { p.name = x; }
     if let Some(fl) = d.get_item("fields")? {
-        let fl = fl.downcast::<pyo3::types::PyList>()?;
+        let fl = fl.cast::<pyo3::types::PyList>()?;
         for (k, f) in fl.iter().enumerate() {
             if k >= p.fields.len() { break; }
-            let f = f.downcast::<PyDict>()?;
+            let f = f.cast::<PyDict>()?;
             if let Some(h) = get::<Vec<String>>(f, "hidden") { p.fields[k].hidden = h.into_iter().collect(); }
             if let Some(x) = get::<i8>(f, "sort") { p.fields[k].sort = x; }
             if let Some(x) = get::<bool>(f, "subtotal") { p.fields[k].subtotal = x; }
@@ -224,10 +226,10 @@ fn dict_into_pivot(d: &Bound<'_, PyDict>, p: &mut crate::pivot::Pivot) -> PyResu
     if let Some(x) = get::<Vec<usize>>(d, "cols") { p.cols = x.into_iter().filter(|i| *i < n).collect(); }
     if let Some(x) = get::<Vec<(usize, Option<String>)>>(d, "pages") { p.pages = x.into_iter().filter(|i| i.0 < n).collect(); }
     if let Some(vl) = d.get_item("values")? {
-        let vl = vl.downcast::<pyo3::types::PyList>()?;
+        let vl = vl.cast::<pyo3::types::PyList>()?;
         let mut vals = Vec::new();
         for v in vl.iter() {
-            let v = v.downcast::<PyDict>()?;
+            let v = v.cast::<PyDict>()?;
             let field: usize = get(v, "field").unwrap_or(0);
             if field >= n { continue; }
             let agg = Agg::from_code(&get::<String>(v, "agg").unwrap_or_else(|| "sum".into()));
@@ -265,7 +267,7 @@ fn dict_into_pivot(d: &Bound<'_, PyDict>, p: &mut crate::pivot::Pivot) -> PyResu
 
 fn solver_dict<'py>(py: Python<'py>, m: &crate::solver::Model) -> PyResult<Bound<'py, PyDict>> {
     use crate::solver::{Goal, Method};
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item("objective", m.objective)?;
     let (g, v) = match m.goal {
         Goal::Max => ("max", 0.0),
@@ -324,9 +326,9 @@ fn dict_spec(d: &Bound<'_, PyDict>) -> PyResult<crate::book_chart::ChartSpec> {
         series: vec![],
     };
     if let Some(list) = d.get_item("series")?.filter(|v| !v.is_none()) {
-        for item in list.iter()? {
+        for item in list.try_iter()? {
             let item = item?;
-            let e = item.downcast::<PyDict>()?;
+            let e = item.cast::<PyDict>()?;
             sp.series.push(crate::book_chart::SeriesSpec {
                 name: get(e, "name").unwrap_or_default(),
                 cat: get(e, "cat").unwrap_or_default(),
@@ -356,7 +358,7 @@ fn pen(v: &Bound<'_, PyAny>) -> PyResult<Option<(String, Option<u32>)>> {
 fn change(d: &Bound<'_, PyDict>) -> PyResult<Change> {
     let mut ch = Change { reset: get(d, "reset").unwrap_or(false), ..Default::default() };
     if let Some(f) = d.get_item("font")? {
-        let f = f.downcast::<PyDict>()?;
+        let f = f.cast::<PyDict>()?;
         let mut fc = FontChange { name: get(f, "name"), size: get(f, "size"), grow: get(f, "grow").unwrap_or(0), bold: get(f, "bold"), italic: get(f, "italic"), strike: get(f, "strike"), ..Default::default() };
         if has(f, "underline") {
             fc.underline = Some(get::<String>(f, "underline").filter(|s| s != "none"));
@@ -373,7 +375,7 @@ fn change(d: &Bound<'_, PyDict>) -> PyResult<Change> {
         if v.is_none() {
             ch.fill = Some(None);
         } else {
-            let v = v.downcast::<PyDict>()?;
+            let v = v.cast::<PyDict>()?;
             let pattern: String = get(v, "pattern").unwrap_or_else(|| "solid".into());
             let fg: Option<u32> = get(v, "fg");
             let bg: Option<u32> = get(v, "bg");
@@ -381,7 +383,7 @@ fn change(d: &Bound<'_, PyDict>) -> PyResult<Change> {
         }
     }
     if let Some(b) = d.get_item("border")? {
-        let b = b.downcast::<PyDict>()?;
+        let b = b.cast::<PyDict>()?;
         let mut up: Option<bool> = None;
         let mut down: Option<bool> = None;
         for (k, v) in b.iter() {
@@ -397,7 +399,7 @@ fn change(d: &Bound<'_, PyDict>) -> PyResult<Change> {
         }
     }
     if let Some(a) = d.get_item("align")? {
-        let a = a.downcast::<PyDict>()?;
+        let a = a.cast::<PyDict>()?;
         ch.align = Some(AlignChange {
             horizontal: get(a, "horizontal"),
             vertical: get(a, "vertical"),
@@ -410,7 +412,7 @@ fn change(d: &Bound<'_, PyDict>) -> PyResult<Change> {
         });
     }
     if let Some(p) = d.get_item("protection")? {
-        let p = p.downcast::<PyDict>()?;
+        let p = p.cast::<PyDict>()?;
         ch.locked = get(p, "locked");
         ch.hidden = get(p, "hidden");
     }
@@ -422,13 +424,13 @@ fn change(d: &Bound<'_, PyDict>) -> PyResult<Change> {
 }
 
 fn style_op(item: &Bound<'_, PyAny>) -> PyResult<StyleOp> {
-    if let Ok(d) = item.downcast::<PyDict>() {
+    if let Ok(d) = item.cast::<PyDict>() {
         return Ok(StyleOp::Change(change(d)?));
     }
-    let t = item.downcast::<PyTuple>()?;
+    let t = item.cast::<PyTuple>()?;
     let kind: String = t.get_item(0)?.extract()?;
     match kind.as_str() {
-        "change" => Ok(StyleOp::Change(change(t.get_item(1)?.downcast::<PyDict>()?)?)),
+        "change" => Ok(StyleOp::Change(change(t.get_item(1)?.cast::<PyDict>()?)?)),
         "preset" => {
             let preset: String = t.get_item(1)?.extract()?;
             let style: String = t.get_item(2).ok().and_then(|v| v.extract().ok()).unwrap_or_else(|| "thin".into());
@@ -437,7 +439,7 @@ fn style_op(item: &Bound<'_, PyAny>) -> PyResult<StyleOp> {
         }
         "layout" => {
             let d = t.get_item(1)?;
-            let d = d.downcast::<PyDict>()?;
+            let d = d.cast::<PyDict>()?;
             let mut lay = Vec::new();
             for (k, v) in d.iter() {
                 lay.push((k.extract::<String>()?, pen(&v)?));
@@ -527,7 +529,7 @@ impl PyBook {
             self.b.ensure_feature_bag();
         }
         let d = self.b.to_bytes_as(&ext).map_err(PyIOError::new_err)?;
-        Ok(PyBytes::new_bound(py, &d))
+        Ok(PyBytes::new(py, &d))
     }
 
     /// After the caller wrote save_bytes(path) to `path`.
@@ -543,7 +545,7 @@ impl PyBook {
 
     fn to_bytes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
         let d = self.b.to_bytes().map_err(PyIOError::new_err)?;
-        Ok(PyBytes::new_bound(py, &d))
+        Ok(PyBytes::new(py, &d))
     }
 
     // ---- properties
@@ -655,7 +657,7 @@ impl PyBook {
     fn sheet_info<'py>(&self, py: Python<'py>, i: usize) -> PyResult<Bound<'py, PyDict>> {
         self.sheet(i)?;
         let sh = &self.b.sheets[i];
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("name", &sh.name)?;
         d.set_item("state", &sh.state)?;
         d.set_item("kind", &sh.kind)?;
@@ -709,7 +711,7 @@ impl PyBook {
     fn ext_links<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
         let mut out = Vec::new();
         for e in self.b.ext_cache().iter() {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("index", e.index)?;
             d.set_item("target", &e.target)?;
             d.set_item("part", &e.part)?;
@@ -821,7 +823,7 @@ impl PyBook {
     }
 
     // ---- cells
-    fn value(&self, py: Python<'_>, s: usize, row: u32, col: u32) -> PyObject {
+    fn value<'py>(&self, py: Python<'py>, s: usize, row: u32, col: u32) -> PyResult<Bound<'py, PyAny>> {
         py_value(py, &self.b.value(s, row, col))
     }
     fn display(&self, s: usize, row: u32, col: u32) -> String {
@@ -878,7 +880,7 @@ impl PyBook {
         let st = &self.b.styles;
         let x = st.xf(xi);
         let f = crate::layout::font_of(st, xi);
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("font", &f.family)?;
         d.set_item("size", f.size)?;
         d.set_item("bold", f.bold)?;
@@ -906,8 +908,8 @@ impl PyBook {
             None => sh.style_at(row, col),
         };
         let sp = spec(&self.b.styles, xi);
-        let d = PyDict::new_bound(py);
-        let font = PyDict::new_bound(py);
+        let d = PyDict::new(py);
+        let font = PyDict::new(py);
         font.set_item("name", &sp.font_name)?;
         font.set_item("size", sp.size)?;
         font.set_item("bold", sp.bold)?;
@@ -917,19 +919,19 @@ impl PyBook {
         font.set_item("color", sp.color)?;
         font.set_item("vert", sp.vert)?;
         d.set_item("font", font)?;
-        let fill = PyDict::new_bound(py);
+        let fill = PyDict::new(py);
         fill.set_item("pattern", &sp.fill_pattern)?;
         fill.set_item("fg", sp.fill_fg)?;
         fill.set_item("bg", sp.fill_bg)?;
         d.set_item("fill", fill)?;
-        let border = PyDict::new_bound(py);
+        let border = PyDict::new(py);
         for (side, style, color) in &sp.border {
             border.set_item(side, (style, *color))?;
         }
         border.set_item("diagonalUp", sp.diag_up)?;
         border.set_item("diagonalDown", sp.diag_down)?;
         d.set_item("border", border)?;
-        let al = PyDict::new_bound(py);
+        let al = PyDict::new(py);
         al.set_item("horizontal", &sp.halign)?;
         al.set_item("vertical", &sp.valign)?;
         al.set_item("wrap", sp.wrap)?;
@@ -938,7 +940,7 @@ impl PyBook {
         al.set_item("rotation", sp.rotation)?;
         al.set_item("reading", sp.reading)?;
         d.set_item("align", al)?;
-        let pr = PyDict::new_bound(py);
+        let pr = PyDict::new(py);
         pr.set_item("locked", sp.locked)?;
         pr.set_item("hidden", sp.hidden)?;
         d.set_item("protection", pr)?;
@@ -1075,12 +1077,12 @@ impl PyBook {
             None => return Ok(None),
         };
         let af = &af;
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("ref", tup(&af.rect))?;
         d.set_item("table", match o { crate::book_data::FOwner::Table(i) => Some(i), _ => None })?;
-        let cols = PyDict::new_bound(py);
+        let cols = PyDict::new(py);
         for fc in &af.cols {
-            let f = PyDict::new_bound(py);
+            let f = PyDict::new(py);
             match &fc.kind {
                 crate::book_data::FilterKind::Values { values, blank } => {
                     f.set_item("values", values.clone())?;
@@ -1171,7 +1173,7 @@ impl PyBook {
     fn page_setup<'py>(&self, py: Python<'py>, s: usize) -> PyResult<Bound<'py, PyDict>> {
         self.sheet(s)?;
         let p = self.b.page_setup(s);
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("paper", p.paper)?;
         d.set_item("landscape", p.landscape)?;
         d.set_item("scale", p.scale)?;
@@ -1249,7 +1251,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut v = Vec::new();
         for (i, it) in list.iter().enumerate() {
-            let d = it.downcast::<PyDict>()?;
+            let d = it.cast::<PyDict>()?;
             let kind: String = get(d, "kind").unwrap_or_else(|| "Button".into());
             if !crate::controls::KINDS.contains(&kind.as_str()) {
                 return Err(PyValueError::new_err(format!("unknown control kind {}", kind)));
@@ -1331,7 +1333,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut out = Vec::new();
         for ((r, c), n) in &self.b.sheets[s].notes {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("cell", (*r, *c))?;
             d.set_item("author", &n.author)?;
             d.set_item("text", &n.text)?;
@@ -1344,7 +1346,7 @@ impl PyBook {
         self.sheet(s)?;
         match self.b.note(s, r, c) {
             Some(n) => {
-                let d = PyDict::new_bound(py);
+                let d = PyDict::new(py);
                 d.set_item("author", &n.author)?;
                 d.set_item("text", &n.text)?;
                 d.set_item("visible", n.visible)?;
@@ -1378,7 +1380,7 @@ impl PyBook {
         self.sheet(s)?;
         match self.b.thread(s, r, c) {
             Some(t) => {
-                let d = PyDict::new_bound(py);
+                let d = PyDict::new(py);
                 d.set_item("resolved", t.resolved)?;
                 d.set_item("entries", t.entries.iter().map(|e| (e.author.clone(), e.date.clone(), e.text.clone())).collect::<Vec<_>>())?;
                 Ok(Some(d))
@@ -1421,7 +1423,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut out = Vec::new();
         for t in &self.b.sheets[s].tables {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("name", &t.name)?;
             d.set_item("ref", tup(&t.rect))?;
             d.set_item("data", tup(&t.data()))?;
@@ -1519,13 +1521,13 @@ impl PyBook {
     fn copy_to_bytes<'py>(&self, py: Python<'py>, s: usize, rg: R4) -> PyResult<Bound<'py, PyBytes>> {
         self.sheet(s)?;
         let d = self.b.copy_to_bytes(s, rect(rg)).map_err(verr)?;
-        Ok(PyBytes::new_bound(py, &d))
+        Ok(PyBytes::new(py, &d))
     }
     /// The copy of a block with only these rows (absolute row numbers).
     fn copy_rows_to_bytes<'py>(&self, py: Python<'py>, s: usize, rg: R4, rows: Vec<u32>) -> PyResult<Bound<'py, PyBytes>> {
         self.sheet(s)?;
         let d = self.b.copy_rows_to_bytes(s, rect(rg), Some(&rows)).map_err(verr)?;
-        Ok(PyBytes::new_bound(py, &d))
+        Ok(PyBytes::new(py, &d))
     }
     /// The rows between r1 and r2 that a filter hides.
     fn filtered_rows(&self, s: usize, r1: u32, r2: u32) -> PyResult<Vec<u32>> {
@@ -1641,7 +1643,7 @@ impl PyBook {
     fn aggregates<'py>(&mut self, py: Python<'py>, s: usize, ranges: Vec<R4>) -> PyResult<Bound<'py, PyDict>> {
         self.sheet(s)?;
         let (count, nums, sum, min, max) = self.b.aggregates(s, &rects(ranges));
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("count", count)?;
         d.set_item("num_count", nums)?;
         d.set_item("sum", sum)?;
@@ -1751,7 +1753,7 @@ impl PyBook {
     fn geometry<'py>(&self, py: Python<'py>, s: usize, p: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyDict>> {
         self.sheet(s)?;
         let g = self.b.geometry(s, &view_params(p));
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("hw", g.hw)?;
         d.set_item("hh", g.hh)?;
         d.set_item("rows", g.rows)?;
@@ -1760,14 +1762,14 @@ impl PyBook {
         d.set_item("col_spans", g.col_spans)?;
         Ok(d)
     }
-    fn hit(&self, py: Python<'_>, s: usize, x: f64, y: f64, p: &Bound<'_, PyDict>) -> PyResult<PyObject> {
+    fn hit<'py>(&self, py: Python<'py>, s: usize, x: f64, y: f64, p: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyTuple>> {
         self.sheet(s)?;
         let parts = self.b.hit(s, x, y, &view_params(p));
-        let items: Vec<PyObject> = parts.into_iter().map(|h| match h {
-            HitPart::S(t) => t.into_py(py),
-            HitPart::N(n) => n.into_py(py),
-        }).collect();
-        Ok(PyTuple::new_bound(py, items).into_py(py))
+        let items = parts.into_iter().map(|h| match h {
+            HitPart::S(t) => t.into_bound_py_any(py),
+            HitPart::N(n) => n.into_bound_py_any(py),
+        }).collect::<PyResult<Vec<_>>>()?;
+        PyTuple::new(py, items)
     }
     fn cell_rect(&self, s: usize, row: u32, col: u32, p: &Bound<'_, PyDict>) -> PyResult<Option<(f64, f64, f64, f64)>> {
         self.sheet(s)?;
@@ -1850,7 +1852,7 @@ impl PyBook {
         self.sheet(s)?;
         match self.b.link_at(s, r, c) {
             Some(l) => {
-                let d = PyDict::new_bound(py);
+                let d = PyDict::new(py);
                 d.set_item("target", &l.target)?;
                 d.set_item("location", &l.location)?;
                 d.set_item("display", &l.display)?;
@@ -1911,6 +1913,8 @@ impl PyBook {
         self.sheet(s)?;
         Ok(self.b.sheet_protection(s))
     }
+    // PyO3 0.22 gave a trailing Option an implicit None default; keep that API.
+    #[pyo3(signature = (s, attrs=None))]
     fn set_sheet_protection(&mut self, s: usize, attrs: Option<Vec<(String, String)>>) -> PyResult<()> {
         self.sheet(s)?;
         self.b.set_sheet_protection(s, attrs);
@@ -1919,6 +1923,8 @@ impl PyBook {
     fn workbook_protection(&self) -> Option<Vec<(String, String)>> {
         self.b.workbook_protection()
     }
+    // PyO3 0.22 gave a trailing Option an implicit None default; keep that API.
+    #[pyo3(signature = (attrs=None))]
     fn set_workbook_protection(&mut self, attrs: Option<Vec<(String, String)>>) {
         self.b.set_workbook_protection(attrs)
     }
@@ -2004,7 +2010,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut out = Vec::new();
         for r in self.b.cf_rules(s, rg.map(rect)) {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("piece", r.piece)?;
             d.set_item("index", r.index)?;
             d.set_item("priority", r.priority)?;
@@ -2037,7 +2043,7 @@ impl PyBook {
             Some(o) => o,
             None => return Ok(None),
         };
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("fill", o.scale.or(o.dxf.fill))?;
         d.set_item("color", o.dxf.color)?;
         d.set_item("bold", o.dxf.bold)?;
@@ -2051,7 +2057,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut out = Vec::new();
         for o in &self.b.sheets[s].objects {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("kind", o.kind())?;
             d.set_item("name", &o.name)?;
             d.set_item("rect", self.b.obj_rect(s, o))?;
@@ -2064,7 +2070,7 @@ impl PyBook {
     fn object_props<'py>(&self, py: Python<'py>, s: usize, i: usize) -> PyResult<Bound<'py, PyDict>> {
         self.sheet(s)?;
         let p = self.b.object_props(s, i).ok_or_else(|| PyIndexError::new_err("no such object"))?;
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("name", p.name)?;
         d.set_item("descr", p.descr)?;
         d.set_item("decorative", p.decorative)?;
@@ -2096,14 +2102,14 @@ impl PyBook {
             Some(c) => c,
             None => return Ok(None),
         };
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("kind", &cx.kind)?;
         d.set_item("title", self.b.chartex_title(cx))?;
         d.set_item("own_title", cx.title.clone())?;
         d.set_item("cats", cx.cats.iter().filter_map(|c| c.f.clone()).collect::<Vec<_>>())?;
         d.set_item("values", cx.series.iter().filter_map(|c| c.val.f.clone()).collect::<Vec<_>>())?;
         if cx.kind == "regionmap" {
-            let m = PyDict::new_bound(py);
+            let m = PyDict::new(py);
             m.set_item("projection", if cx.map.projection.is_empty() { "automatic" } else { &cx.map.projection })?;
             m.set_item("area", if cx.map.area.is_empty() { "automatic" } else { &cx.map.area })?;
             m.set_item("labels", if cx.map.labels.is_empty() { "bestFitOnly" } else { &cx.map.labels })?;
@@ -2203,7 +2209,7 @@ impl PyBook {
     }
     fn picture_bytes<'py>(&self, py: Python<'py>, s: usize, i: usize) -> PyResult<Option<(Bound<'py, pyo3::types::PyBytes>, String)>> {
         self.sheet(s)?;
-        Ok(self.b.picture_bytes(s, i).map(|(b, e)| (pyo3::types::PyBytes::new_bound(py, b), e.to_string())))
+        Ok(self.b.picture_bytes(s, i).map(|(b, e)| (pyo3::types::PyBytes::new(py, b), e.to_string())))
     }
     /// Ink from the Draw tab: strokes [(points, colour, width px, kind 0 pen 1 pencil 2 highlighter)]
     /// in sheet pixels at 100 %. Returns the new object's index.
@@ -2241,7 +2247,7 @@ impl PyBook {
             Some(v) => v,
             None => return Ok(None),
         };
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("geom", &v.geom)?;
         d.set_item("fill", v.fill.map(|f| f.0))?;
         d.set_item("line", v.line.map(|l| (l.0, l.1, l.2)))?;
@@ -2260,6 +2266,8 @@ impl PyBook {
         Ok(Some(d))
     }
     /// Shape Fill: a colour, or None for No Fill.
+    // PyO3 0.22 gave a trailing Option an implicit None default; keep that API.
+    #[pyo3(signature = (s, which, color=None))]
     fn shape_set_fill(&mut self, s: usize, which: Vec<usize>, color: Option<u32>) -> PyResult<()> {
         self.b.edit_shape(s, &which, "Shape Fill", |b| crate::shape::set_fill(b, color)).map_err(verr)
     }
@@ -2314,7 +2322,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut out = Vec::new();
         for g in self.b.sparkline_groups(s) {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("kind", match g.kind.as_str() { "stacked" => "winloss", k => k })?;
             for (k, v) in [("color", g.color), ("negative_color", g.negative), ("markers_color", g.markers_color),
                            ("high_color", g.high_color), ("low_color", g.low_color), ("first_color", g.first_color),
@@ -2429,7 +2437,7 @@ impl PyBook {
         self.sheet(s)?;
         let mut out = Vec::new();
         for sc in self.b.scenarios(s) {
-            let d = PyDict::new_bound(py);
+            let d = PyDict::new(py);
             d.set_item("name", &sc.name)?;
             d.set_item("comment", &sc.comment)?;
             d.set_item("user", &sc.user)?;
@@ -2462,9 +2470,9 @@ impl PyBook {
         self.sheet(s)?;
         self.b.show_scenario(s, i).map_err(verr)
     }
-    fn scenario_results(&mut self, py: Python<'_>, s: usize, cells: Vec<(u32, u32)>) -> PyResult<Vec<Vec<PyObject>>> {
+    fn scenario_results<'py>(&mut self, py: Python<'py>, s: usize, cells: Vec<(u32, u32)>) -> PyResult<Vec<Vec<Bound<'py, PyAny>>>> {
         self.sheet(s)?;
-        Ok(self.b.scenario_results(s, &cells).iter().map(|r| r.iter().map(|v| py_value(py, v)).collect()).collect())
+        self.b.scenario_results(s, &cells).iter().map(|r| r.iter().map(|v| py_value(py, v)).collect()).collect()
     }
     /// The Solver model saved with the sheet.
     fn solver_model<'py>(&self, py: Python<'py>, s: usize) -> PyResult<Bound<'py, PyDict>> {
@@ -2482,7 +2490,7 @@ impl PyBook {
         self.sheet(s)?;
         let m = dict_solver(d)?;
         let o = self.b.solve(s, &m);
-        let r = PyDict::new_bound(py);
+        let r = PyDict::new(py);
         r.set_item("status", format!("{:?}", o.status).split('(').next().unwrap_or("").to_string())?;
         r.set_item("message", o.status.message())?;
         r.set_item("found", o.status.found())?;
@@ -2590,7 +2598,7 @@ impl PyBook {
     /// A slicer's settings: name, caption, cache, field, pivots, timeline, level, span, columns, style, header.
     fn slicer_info<'py>(&self, py: Python<'py>, s: usize, i: usize) -> PyResult<Option<Bound<'py, PyDict>>> {
         let Some(x) = self.b.slicer(s, i) else { return Ok(None) };
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("name", &x.name)?;
         d.set_item("caption", &x.caption)?;
         d.set_item("cache", &x.cache)?;
@@ -2646,7 +2654,7 @@ impl PyBook {
     /// The theme: name, colours (part order dk1 lt1 dk2 lt2 accent1..6 hlink folHlink), fonts, effects.
     fn theme_info<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let t = self.b.theme_info();
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("name", t.name)?;
         d.set_item("colors_name", t.colors_name)?;
         d.set_item("colors", t.colors.to_vec())?;
@@ -2684,6 +2692,8 @@ impl PyBook {
         self.b.set_theme_effects(from_xml).map_err(verr)
     }
     /// Save Current Theme: a theme file (.thmx).
+    // PyO3 0.22 gave a trailing Option an implicit None default; keep that API.
+    #[pyo3(signature = (path, name=None))]
     fn save_theme(&self, path: &str, name: Option<&str>) -> PyResult<()> {
         let mut x = self.b.theme_xml();
         if let Some(n) = name {
@@ -2703,7 +2713,7 @@ impl PyBook {
             Some(t) => t,
             None => return Ok(None),
         };
-        let d = PyDict::new_bound(py);
+        let d = PyDict::new(py);
         d.set_item("name", t.name)?;
         d.set_item("colors_name", t.colors_name)?;
         d.set_item("colors", t.colors.to_vec())?;
@@ -3048,7 +3058,9 @@ fn ref_spans(text: &str) -> Vec<(usize, usize, Option<String>, u32, u32, u32, u3
     crate::formula::ref_spans(text)
 }
 
-#[pymodule]
+// The engine's locale and caches are process-wide and Book holds raw cairo/pango pointers:
+// declare the module as needing the GIL (PyO3 0.28+ otherwise opts in to free-threaded use).
+#[pymodule(gil_used = true)]
 fn bpss_sheet_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyBook>()?;
     m.add_function(wrap_pyfunction!(check_formula, m)?)?;
@@ -3072,7 +3084,7 @@ fn bpss_sheet_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 fn control_dict<'py>(py: Python<'py>, b: &Book, s: usize, c: &crate::controls::FormControl) -> PyResult<Bound<'py, PyDict>> {
-    let d = PyDict::new_bound(py);
+    let d = PyDict::new(py);
     d.set_item("kind", &c.kind)?;
     d.set_item("rect", b.control_rect(s, c))?;
     d.set_item("text", &c.text)?;
