@@ -38,32 +38,52 @@ class NotEncrypted(Exception):
 FREESECT, ENDOFCHAIN, FATSECT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD
 
 
+class Damaged(NotEncrypted):
+    """A compound file whose tables don't hold together (loops, sizes past the file)."""
+
+
 def read_streams(data):
-    """{path: bytes} for every stream in a compound file ("EncryptionInfo", "\\x06DataSpaces/Version"...)."""
+    """{path: bytes} for every stream in a compound file ("EncryptionInfo", "\\x06DataSpaces/Version"...).
+
+    A crafted file can't make this loop or grow without end (SR-61): the sector size is one
+    the format allows, every chain stops at a sector it has seen, the directory is walked
+    once per entry, and the streams together can't be larger than the file."""
     if data[:8] != OLE_MAGIC:
         raise NotEncrypted("not a compound file")
+    if len(data) < 512:
+        raise Damaged("damaged compound file")
     shift = struct.unpack_from("<H", data, 30)[0]
-    ssz = 1 << shift
     mini_shift = struct.unpack_from("<H", data, 32)[0]
+    if shift not in (9, 12) or mini_shift != 6:
+        raise Damaged("damaged compound file")
+    ssz = 1 << shift
     msz = 1 << mini_shift
+    n_sectors = (len(data) - ssz) // ssz + (1 if (len(data) - ssz) % ssz else 0)
     n_fat, first_dir = struct.unpack_from("<I", data, 44)[0], struct.unpack_from("<I", data, 48)[0]
     mini_cut = struct.unpack_from("<I", data, 56)[0]
     first_mini_fat, n_mini_fat = struct.unpack_from("<II", data, 60)
     first_difat, n_difat = struct.unpack_from("<II", data, 68)
     off = lambda s: (s + 1) * ssz
+
+    def sector(s):
+        if s >= n_sectors:
+            raise Damaged("damaged compound file")
+        return data[off(s):off(s) + ssz].ljust(ssz, b"\0")
+
     difat = list(struct.unpack_from("<109I", data, 76))
-    s = first_difat
-    for _ in range(n_difat):
-        if s in (FREESECT, ENDOFCHAIN):
+    s, seen = first_difat, set()
+    for _ in range(min(n_difat, n_sectors)):
+        if s in (FREESECT, ENDOFCHAIN) or s in seen:
             break
-        vals = struct.unpack_from("<%dI" % (ssz // 4), data, off(s))
+        seen.add(s)
+        vals = struct.unpack("<%dI" % (ssz // 4), sector(s))
         difat.extend(vals[:-1])
         s = vals[-1]
     fat = []
-    for s in difat[:n_fat]:
+    for s in difat[:min(n_fat, n_sectors)]:
         if s == FREESECT:
             continue
-        fat.extend(struct.unpack_from("<%dI" % (ssz // 4), data, off(s)))
+        fat.extend(struct.unpack("<%dI" % (ssz // 4), sector(s)))
 
     def chain(start, table):
         out, s, seen = [], start, set()
@@ -73,14 +93,26 @@ def read_streams(data):
             s = table[s]
         return out
 
-    def read_chain(start):
-        return b"".join(data[off(s):off(s) + ssz] for s in chain(start, fat))
+    # every sector belongs to one stream; mini streams sit in the mini stream's sectors too
+    budget = [2 * len(data) + 4096]
+
+    def spend(n):
+        budget[0] -= n
+        if budget[0] < 0:
+            raise Damaged("damaged compound file")
+
+    def read_chain(start, limit=None):
+        sects = chain(start, fat)
+        if limit is not None:
+            sects = sects[:(limit + ssz - 1) // ssz]
+        spend(len(sects) * ssz)
+        return b"".join(sector(s) for s in sects)
 
     dirdata = read_chain(first_dir)
     entries = []
     for i in range(len(dirdata) // 128):
         e = dirdata[i * 128:(i + 1) * 128]
-        nlen = struct.unpack_from("<H", e, 64)[0]
+        nlen = min(struct.unpack_from("<H", e, 64)[0], 64)
         name = e[:max(nlen - 2, 0)].decode("utf-16-le", "replace")
         typ = e[66]
         left, right, child = struct.unpack_from("<III", e, 68)
@@ -90,7 +122,7 @@ def read_streams(data):
     if not entries:
         raise NotEncrypted("empty compound file")
     root = entries[0]
-    ministream = read_chain(root[5]) if root[5] not in (ENDOFCHAIN, FREESECT) else b""
+    ministream = read_chain(root[5], root[6]) if root[5] not in (ENDOFCHAIN, FREESECT) else b""
     minifat = []
     if n_mini_fat:
         mf = read_chain(first_mini_fat)
@@ -98,24 +130,27 @@ def read_streams(data):
 
     def read_stream(start, size):
         if size < mini_cut:
-            return b"".join(ministream[s * msz:(s + 1) * msz] for s in chain(start, minifat))[:size]
-        return read_chain(start)[:size]
+            sects = chain(start, minifat)[:(size + msz - 1) // msz]
+            spend(len(sects) * msz)
+            return b"".join(ministream[s * msz:(s + 1) * msz] for s in sects)[:size]
+        return read_chain(start, size)[:size]
 
     out = {}
-
-    def walk(i, prefix, depth=0):
-        if i in (FREESECT, 0xFFFFFFFF) or i >= len(entries) or depth > 64:
-            return
+    visited = set()
+    todo = [(root[4], "")]
+    while todo:
+        i, prefix = todo.pop()
+        if i == FREESECT or i >= len(entries) or i in visited or i == 0:
+            continue
+        visited.add(i)
         name, typ, left, right, child, start, size = entries[i]
-        walk(left, prefix, depth + 1)
-        walk(right, prefix, depth + 1)
+        todo.append((right, prefix))
+        todo.append((left, prefix))
         path = prefix + name
         if typ == 2:
             out[path] = read_stream(start, size)
-        elif typ == 1:
-            walk(child, path + "/", depth + 1)
-
-    walk(root[4], "")
+        elif typ == 1 and prefix.count("/") < 32:
+            todo.append((child, path + "/"))
     return out
 
 
@@ -266,11 +301,20 @@ def _fit(b, n, pad=b"\x36"):
     return b[:n] if len(b) >= n else b + pad * (n - len(b))
 
 
-def _agile_key(password, salt, spin, H, blk, nbytes):
+# the most rounds the format allows a password's hash (MS-OFFCRYPTO: spinCount <= 10,000,000)
+MAX_SPIN = 10000000
+
+
+def _agile_keys(password, salt, spin, H, blks, nbytes):
+    """The keys for each block key, from one run of the password's hash rounds."""
     h = H(salt + password.encode("utf-16-le")).digest()
     for i in range(spin):
         h = H(struct.pack("<I", i) + h).digest()
-    return _fit(H(h + blk).digest(), nbytes)
+    return [_fit(H(h + blk).digest(), nbytes) for blk in blks]
+
+
+def _agile_key(password, salt, spin, H, blk, nbytes):
+    return _agile_keys(password, salt, spin, H, [blk], nbytes)[0]
 
 
 def _decrypt_agile(info_xml, package, password):
@@ -284,9 +328,10 @@ def _decrypt_agile(info_xml, package, password):
     kbits = int(ek.get("keyBits"))
     salt = base64.b64decode(ek.get("saltValue"))
     spin = int(ek.get("spinCount"))
-    k1 = _agile_key(password, salt, spin, H, BLK_VERIFIER_INPUT, kbits // 8)
-    k2 = _agile_key(password, salt, spin, H, BLK_VERIFIER_VALUE, kbits // 8)
-    k3 = _agile_key(password, salt, spin, H, BLK_KEY, kbits // 8)
+    if not 0 <= spin <= MAX_SPIN or kbits not in (128, 192, 256) or int(kd.get("keyBits")) not in (128, 192, 256) \
+            or int(kd.get("blockSize")) != 16 or len(salt) != 16:
+        raise WrongPassword("This workbook uses an encryption Spreadsheet can't read.")
+    k1, k2, k3 = _agile_keys(password, salt, spin, H, [BLK_VERIFIER_INPUT, BLK_VERIFIER_VALUE, BLK_KEY], kbits // 8)
     vin = _aes(k1, salt, base64.b64decode(ek.get("encryptedVerifierHashInput")), False)[:int(ek.get("saltSize"))]
     vval = _aes(k2, salt, base64.b64decode(ek.get("encryptedVerifierHashValue")), False)
     if H(vin).digest() != vval[:H().digest_size]:
@@ -312,6 +357,8 @@ def _decrypt_standard(info, package, password):
     hsize = struct.unpack_from("<I", info, 8)[0]
     header = info[12:12 + hsize]
     key_bits = struct.unpack_from("<I", header, 16)[0]
+    if key_bits not in (128, 192, 256):
+        raise WrongPassword("This workbook uses an encryption Spreadsheet can't read.")
     v = info[12 + hsize:]
     salt = v[4:20]
     enc_verifier = v[20:36]
@@ -339,11 +386,15 @@ def decrypt(data, password):
     info, package = st.get("EncryptionInfo"), st.get("EncryptedPackage")
     if info is None or package is None:
         raise NotEncrypted("no encrypted package")
-    major, minor = struct.unpack_from("<HH", info, 0)
-    if (major, minor) == (4, 4):
-        return _decrypt_agile(info[8:], package, password)
-    if minor == 2 and major in (2, 3, 4):
-        return _decrypt_standard(info, package, password)
+    try:
+        major, minor = struct.unpack_from("<HH", info, 0)
+        if (major, minor) == (4, 4):
+            return _decrypt_agile(info[8:], package, password)
+        if minor == 2 and major in (2, 3, 4):
+            return _decrypt_standard(info, package, password)
+    except (struct.error, ValueError, KeyError, TypeError, AttributeError, ET.ParseError):
+        # fields missing, out of range or not numbers: a damaged or crafted file
+        raise WrongPassword("This workbook's encryption information is damaged.")
     raise WrongPassword("This workbook uses an encryption Spreadsheet can't read.")
 
 

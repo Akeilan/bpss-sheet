@@ -188,6 +188,9 @@ with _z.ZipFile(_b, "w", _z.ZIP_STORED) as _zz:
     _zz.writestr("x", os.urandom(9000000))
 _big = _b.getvalue()
 check("S6-30: a 9 MB package encrypts and decrypts", encryption.decrypt(encryption.encrypt(_big, "p"), "p") == _big)
+# SR-61: crafted compound files and key settings are refused at once, never hang
+from crafted_ole import crafted_checks
+crafted_checks(check)
 
 # ------------------------------------------------------------------ S6-28 / S6-31 text files
 win.new_book()
