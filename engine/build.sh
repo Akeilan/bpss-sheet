@@ -12,7 +12,8 @@ REMAP="--remap-path-prefix=$CH=/cargo --remap-path-prefix=$HERE=/build"
 RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$REMAP" "$HERE/b.sh" build --release | tail -2
 mkdir -p "$HERE/out"
 cp "$HERE/target/release/libbpss_sheet_core.so" "$HERE/out/bpss_sheet_core.so"
-if strings "$HERE/out/bpss_sheet_core.so" | grep -q "^/home/\|$HOME"; then
+# (avoid grep -q under pipefail: early exit causes SIGPIPE and misses matches)
+if strings "$HERE/out/bpss_sheet_core.so" | grep "^/home/\|$HOME" >/dev/null; then
   echo "engine: the module still carries home-directory paths" >&2; exit 1
 fi
 echo "engine: $HERE/out/bpss_sheet_core.so"
