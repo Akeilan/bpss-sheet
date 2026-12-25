@@ -3,4 +3,6 @@
 export BPSS_SHEET_SHARE=/usr/share/bpss-sheet
 PYTHONPATH=/usr/lib/bpss-sheet${PYTHONPATH:+:$PYTHONPATH}
 export PYTHONPATH
-exec "${BPSS_PYTHON:-/usr/bin/python3}" -m bpss_sheet "$@"
+# -P: the folder the launcher is started from is not put on the module path, so modules lying
+# there (a download named gi.py, say) are never imported in place of the app's own.
+exec "${BPSS_PYTHON:-/usr/bin/python3}" -P -m bpss_sheet "$@"
