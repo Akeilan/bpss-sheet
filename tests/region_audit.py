@@ -217,6 +217,21 @@ getdata_ui._write(win, S, 90, 0, res, "Load")
 check("Get Data loads 0.125 and -2.5 as numbers", (b.value(S, 91, 0), b.value(S, 92, 0)) == (0.125, -2.5),
       (b.value(S, 91, 0), b.value(S, 92, 0)))
 
+# ---- SR-35: the Data Model's hidden sheet keeps negative and decimal numbers as numbers
+from bpss_sheet import model_ui  # noqa: E402
+for r, row in enumerate([("Item", "Amount"), ("a", -5), ("b", 2.5), ("c", -0.125), ("d", "-7")]):
+    for c, v in enumerate(row):
+        if isinstance(v, str):
+            b.set_input(S, 100 + r, 20 + c, v if (r == 0 or c == 0) else "'" + v)
+        else:
+            put_value(b, S, 100 + r, 20 + c, v)
+b.create_table(S, (100, 20, 104, 21), True, "TableStyleMedium2")
+fact = [t["name"] for t in b.tables(S) if t["ref"] == (100, 20, 104, 21)][0]
+ms, rect = model_ui.build(win, fact)
+got = [b.value(ms, r, 1) for r in range(1, 5)]
+check("SR-35: the Data Model keeps -5, 2.5 and -0.125 as numbers", got[:3] == [-5.0, 2.5, -0.125], got)
+check("SR-35: and text that looks like a number stays text", got[3] == "-7" and not b.is_formula(ms, 4, 1), (got[3], b.input(ms, 4, 1)))
+
 print("ERRORS IN CALLBACKS: %d" % len(ERRORS))
 for e in ERRORS[:5]:
     print(e)
