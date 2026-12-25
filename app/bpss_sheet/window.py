@@ -13,6 +13,7 @@ from .backstage import Backstage
 from .core import MAX_COLS, MAX_ROWS, Book, a1, parse_ref, range_a1
 from .dialogs import Dialogs
 from . import fn_dialogs
+from . import clip_ui
 from .core import check_formula
 from .formula_edit import FormulaAssist
 from .formatting import FormattingMixin
@@ -1536,6 +1537,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         s = self.book.undo_sheet()
         if self.book.undo() is None:
             return
+        clip_ui.cells_moved(self)
         self._back_to(s)
 
     def act_redo(self):
@@ -1545,6 +1547,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         s = self.book.redo_sheet()
         if self.book.redo() is None:
             return
+        clip_ui.cells_moved(self)
         self._back_to(s)
 
     def _back_to(self, s):
@@ -2431,6 +2434,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
         """Per-sheet window state follows sheets to their new indexes;
         mapping: old index -> new index (None: gone)."""
         g = self.grid
+        clip_ui.cells_moved(self, mapping)
         g.states = {mapping[i]: st for i, st in g.states.items() if mapping.get(i) is not None}
         self.show_formulas = {mapping[i] for i in self.show_formulas if mapping.get(i) is not None}
         self.arrows = {mapping[i]: a for i, a in self.arrows.items() if mapping.get(i) is not None}
@@ -3594,6 +3598,7 @@ class SheetWindow(FormattingMixin, Gtk.ApplicationWindow):
             self.dialogs.message(str(e))
             return False
         g.copy_range = None
+        clip_ui.cells_moved(self)
         g.refresh()
         self.update_title()
         return True

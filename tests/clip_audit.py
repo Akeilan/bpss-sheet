@@ -126,6 +126,57 @@ w2.grid.sel.active = (8, 0)
 w2.run("paste-values")
 check("values into another workbook", b2.input(0, 8, 1) == "10" and b2.input(0, 9, 1) == "20", b2.input(0, 8, 1))
 
+# ---- SR-38: rows inserted (or deleted) after a copy: Paste brings what was copied
+win.run("insert-sheet")
+pump()
+S2 = g.sheet
+for r, t in enumerate(["a", "b", "c", "d"]):
+    b.set_input(S2, r, 0, t)
+    b.set_input(S2, r, 1, "=ROW()*%d" % (r + 1))
+sel((1, 0, 2, 1))           # A2:B3 = b, c
+win.run("copy")
+sel((0, 0, 1, 0))
+win.run("insert-rows")      # two rows above: b, c now sit in A4:A5
+check("SR-38: rows inserted above the copy", b.input(S2, 3, 0) == "b", b.input(S2, 3, 0))
+check("SR-38: the marquee goes", g.copy_range is None)
+sel((10, 3, 10, 3))
+win.run("paste")
+got = [b.input(S2, 10, 3), b.input(S2, 11, 3), b.input(S2, 10, 4)]
+check("SR-38: Paste brings the copied cells, not what moved into their place", got == ["b", "c", "=ROW()*2"], got)
+win.run("undo")
+win.run("undo")             # the insert
+sel((0, 0, 1, 1))           # A1:B2 = a, b
+win.run("copy")
+sel((0, 0, 0, 0))
+win.run("delete-rows")
+sel((20, 3, 20, 3))
+win.run("paste")
+got = [b.input(S2, 20, 3), b.input(S2, 21, 3)]
+check("SR-38: and after rows are deleted", got == ["a", "b"], got)
+# a cut is over once rows move: nothing is moved from the wrong place
+b.set_input(S2, 30, 0, "cutme")
+sel((30, 0, 30, 0))
+win.run("cut")
+sel((0, 0, 0, 0))
+win.run("insert-rows")
+sel((40, 3, 40, 3))
+win.run("paste")
+check("SR-38: a cut is over after an insert (nothing moves)", b.input(S2, 31, 0) == "cutme" and b.input(S2, 40, 3) == ""
+      and b.input(S2, 30, 0) == "", (b.input(S2, 31, 0), b.input(S2, 40, 3), b.input(S2, 30, 0)))
+# a copy that moved with its sheet still pastes
+b.set_input(S2, 50, 0, "here")
+sel((50, 0, 50, 0))
+win.run("copy")
+win.app.settings["insert_sheet_before"] = True
+win.run("insert-sheet")
+win.app.settings["insert_sheet_before"] = False
+pump()
+sel((0, 0, 0, 0))
+win.run("paste")
+check("SR-38: a copy whose sheet moved along still pastes", b.input(g.sheet, 0, 0) == "here", b.input(g.sheet, 0, 0))
+g.set_sheet(S)
+win.sheet_changed()
+
 # ---- from another program
 cb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
 cb.set_text("x\t1\r\ny\t=1+1\r\n", -1)

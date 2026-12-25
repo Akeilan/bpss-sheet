@@ -23,6 +23,7 @@ class Clip:
     rg = None
     cut = False
     rows = None      # a filtered copy: the rows kept
+    stale = False    # SR-38: cells have moved since the copy, so rg no longer holds them
 
 
 def _clipboard():
@@ -132,6 +133,7 @@ def copy(win, cut=False):
         Clip.data = bytes(win.book.copy_to_bytes(g.sheet, rg))
     Clip.text = text
     Clip.window, Clip.sheet, Clip.rg, Clip.cut = win, g.sheet, rg, cut
+    Clip.stale = False
     if not _Owner.offer(text, _html_of(win, g.sheet, rg)):
         _clipboard().set_text(text, -1)
     win._copied = (g.sheet, rg, cut)
@@ -156,6 +158,28 @@ def cancel(win, forget=False):
     win.grid.area.queue_draw()
 
 
+def cells_moved(win, mapping=None):
+    """SR-38: rows, columns, cells or sheets of this window moved (insert, delete, undo). The
+    copied range may now hold other cells: a copy pastes what was copied (the snapshot taken
+    then), and a cut is over, as in other spreadsheets. mapping: old sheet index -> new (None:
+    gone), when sheets moved."""
+    if Clip.window is not win or Clip.data is None:
+        return
+    if Clip.cut:
+        cancel(win, forget=True)
+        return
+    if mapping is not None:
+        new = mapping.get(Clip.sheet, Clip.sheet)
+        if new is None:
+            Clip.stale = True
+        else:
+            Clip.sheet = new
+        return
+    Clip.stale = True
+    win.grid.copy_range = None
+    win._copied = None
+
+
 def _ours():
     """Is the system clipboard still holding our last copy?"""
     if Clip.data is None:
@@ -175,7 +199,11 @@ def paste(win, opts=None):
     b = win.book
     if _ours():
         try:
-            if Clip.window is win and getattr(Clip, "rows", None):
+            if Clip.window is win and Clip.stale and opts and opts.get("what") == "validation":
+                win.dialogs.message("The copied cells have moved since they were copied. Copy them again.")
+                return False
+            if Clip.window is win and (getattr(Clip, "rows", None) or Clip.stale):
+                # a filtered copy, or cells moved since the copy: the snapshot, not the range
                 out = b.paste_from_bytes(Clip.data, g.sheet, dst, opts)
             elif Clip.window is win:
                 out = b.paste_cells(Clip.sheet, Clip.rg, g.sheet, dst, opts, Clip.cut and not opts)
