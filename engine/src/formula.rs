@@ -523,7 +523,7 @@ pub fn split_sheet(text: &str) -> (Option<String>, Option<String>, &str) {
         return (Some(s1), s2, rest);
     }
     // the body #REF! has its own '!'
-    let search = if text.len() > 5 && text[text.len() - 5..].eq_ignore_ascii_case("#REF!") { &text[..text.len() - 5] } else { text };
+    let search = if text.len() > 5 && text.as_bytes()[text.len() - 5..].eq_ignore_ascii_case(b"#REF!") { &text[..text.len() - 5] } else { text };
     match search.rfind('!') {
         Some(i) => {
             let pre = &text[..i];

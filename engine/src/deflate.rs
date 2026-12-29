@@ -210,7 +210,15 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Decode a raw DEFLATE stream with an output capacity hint.
 pub fn inflate_sized(data: &[u8], hint: usize) -> Result<Vec<u8>, String> {
-    let mut out: Vec<u8> = Vec::with_capacity(if hint > 0 { hint } else { data.len() * 4 });
+    inflate_limited(data, hint, usize::MAX)
+}
+
+/// Decode a raw DEFLATE stream, refusing to produce more than `max_out` bytes.
+/// The capacity hint is clamped so an untrusted header cannot trigger an OOM abort.
+pub fn inflate_limited(data: &[u8], hint: usize, max_out: usize) -> Result<Vec<u8>, String> {
+    const MAX_PREALLOC: usize = 16 << 20;
+    let init = if hint > 0 { hint } else { data.len().saturating_mul(4) };
+    let mut out: Vec<u8> = Vec::with_capacity(init.min(max_out).min(MAX_PREALLOC));
     let mut br = BitReader::new(data);
     loop {
         let last = br.bits(1)?;
@@ -222,6 +230,9 @@ pub fn inflate_sized(data: &[u8], hint: usize) -> Result<Vec<u8>, String> {
                 let nlen = br.bits(16)? as usize;
                 if len != (!nlen & 0xffff) {
                     return Err("deflate: stored block length mismatch".into());
+                }
+                if len > max_out.saturating_sub(out.len()) {
+                    return Err("deflate: output exceeds maximum size".into());
                 }
                 // drain whole bytes still sitting in the bit buffer, then bulk copy
                 let mut remaining = len;
@@ -246,6 +257,9 @@ pub fn inflate_sized(data: &[u8], hint: usize) -> Result<Vec<u8>, String> {
                 loop {
                     let sym = lit.decode(&mut br)?;
                     if sym < 256 {
+                        if out.len() >= max_out {
+                            return Err("deflate: output exceeds maximum size".into());
+                        }
                         out.push(sym as u8);
                     } else if sym == 256 {
                         break;
@@ -262,6 +276,9 @@ pub fn inflate_sized(data: &[u8], hint: usize) -> Result<Vec<u8>, String> {
                         let d = DIST_BASE[ds] as usize + br.bits(DIST_EXTRA[ds] as u32)? as usize;
                         if d > out.len() {
                             return Err("deflate: distance too far back".into());
+                        }
+                        if len > max_out.saturating_sub(out.len()) {
+                            return Err("deflate: output exceeds maximum size".into());
                         }
                         let start = out.len() - d;
                         if d >= len {

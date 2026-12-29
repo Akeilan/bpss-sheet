@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Spreadsheet
+Name=BPSS Spreadsheet
 GenericName=Spreadsheet
 Comment=Part of the Basic Productivity Software Suite
 Exec=bpss-sheet %F

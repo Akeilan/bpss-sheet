@@ -1,6 +1,10 @@
-//! Minimal from-scratch ZIP reader/writer (stored + deflate), enough for OpenRaster.
+//! Minimal from-scratch ZIP reader/writer (stored + deflate), enough for OpenRaster and .xlsx.
 
-use crate::deflate::{crc32, deflate, inflate_sized};
+use crate::deflate::{crc32, deflate, inflate_limited};
+use std::collections::HashSet;
+
+pub const MAX_PART: u64 = 512 << 20;
+pub const MAX_TOTAL: u64 = 1 << 30;
 
 struct CentralEntry {
     name: Vec<u8>,
@@ -128,6 +132,8 @@ impl<'a> ZipReader<'a> {
         let count = u16le(data, e + 10);
         let mut p = u32le(data, e + 16) as usize;
         let mut entries = Vec::with_capacity(count);
+        let mut seen = HashSet::with_capacity(count);
+        let mut total: u64 = 0;
         for _ in 0..count {
             if p + 46 > data.len() || u32le(data, p) != 0x0201_4b50 {
                 return Err("ZIP: corrupt central directory".into());
@@ -143,7 +149,14 @@ impl<'a> ZipReader<'a> {
             if p + 46 + nl > data.len() {
                 return Err("ZIP: corrupt entry name".into());
             }
+            if usize_ as u64 > MAX_PART || total.saturating_add(usize_ as u64) > MAX_TOTAL {
+                return Err("ZIP: entry exceeds maximum uncompressed size".into());
+            }
+            total = total.saturating_add(usize_ as u64);
             let name = data[p + 46..p + 46 + nl].to_vec();
+            if !seen.insert(name.clone()) {
+                return Err("ZIP: duplicate entry name in central directory".into());
+            }
             entries.push(CentralEntry { name, crc, csize, usize_, method, offset });
             p += 46 + nl + xl + cl;
         }
@@ -164,15 +177,38 @@ impl<'a> ZipReader<'a> {
         if lp + 30 > self.data.len() || u32le(self.data, lp) != 0x0403_4b50 {
             return Err("ZIP: corrupt local header".into());
         }
-        let start = lp + 30 + u16le(self.data, lp + 26) + u16le(self.data, lp + 28);
-        let end = start + e.csize as usize;
+        let lflags = u16le(self.data, lp + 6);
+        let lmethod = u16le(self.data, lp + 8) as u16;
+        let lnl = u16le(self.data, lp + 26);
+        let lxl = u16le(self.data, lp + 28);
+        if lp + 30 + lnl > self.data.len() {
+            return Err("ZIP: corrupt local entry name".into());
+        }
+        if lmethod != e.method || &self.data[lp + 30..lp + 30 + lnl] != e.name.as_slice() {
+            return Err(format!("ZIP: local header mismatch in '{name}'"));
+        }
+        if (lflags & 0x0008) == 0 {
+            let lcrc = u32le(self.data, lp + 14);
+            let lcsize = u32le(self.data, lp + 18);
+            let lusize = u32le(self.data, lp + 22);
+            if lcrc != e.crc || lcsize != e.csize || lusize != e.usize_ {
+                return Err(format!("ZIP: local header mismatch in '{name}'"));
+            }
+        }
+        let start = lp + 30 + lnl + lxl;
+        let end = start.checked_add(e.csize as usize).ok_or("ZIP: entry offset overflow")?;
         if end > self.data.len() {
             return Err("ZIP: entry truncated".into());
         }
         let raw = &self.data[start..end];
         let out = match e.method {
-            0 => raw.to_vec(),
-            8 => inflate_sized(raw, e.usize_ as usize)?,
+            0 => {
+                if raw.len() as u64 > MAX_PART {
+                    return Err("ZIP: entry exceeds maximum uncompressed size".into());
+                }
+                raw.to_vec()
+            }
+            8 => inflate_limited(raw, e.usize_ as usize, MAX_PART as usize)?,
             m => return Err(format!("ZIP: unsupported compression method {m}")),
         };
         if crc32(&out) != e.crc {
